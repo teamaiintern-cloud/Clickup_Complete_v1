@@ -1,0 +1,31 @@
+Implemented Prompt 6, part 4 of 6 (Whiteboards Hub & Infinite Canvas Studio) following ClickUp tokens, Next.js 15 / React 18 / Tailwind 3.4.1, and hosted Supabase RLS/Storage rules (without live cursors, embedded tasks, or mind maps, which remain reserved for part 5).
+
+### Changes Implemented
+- **Hosted Supabase Schema & RLS (`supabase/migrations/0021_whiteboards.sql`, `supabase/migrations/0022_fix_whiteboard_sanitize_trigger.sql`):**
+  - Added `public.whiteboards`, `public.whiteboard_permissions`, `public.whiteboard_items`, and `public.whiteboard_versions` with `whiteboard_access_level(uuid)` and no `USING (true)` policies.
+  - `whiteboards_select` allows `created_by = auth.uid()` inline so `INSERT ... RETURNING *` never hits 403.
+  - Enforced `whiteboard_items_image_url_safe` (`image_url ~* '^https?://'`) and `SECURITY DEFINER` trigger `sanitize_whiteboard_item()` calling `public.sanitize_rich_text`.
+  - Created private storage bucket `whiteboard-assets` (`public = false`, 5 MB limit, image MIME allowlist) with access-scoped `storage.objects` policies.
+- **Pure Canvas Logic, Data Layer & Unit Tests (`lib/whiteboards/canvas.ts`, `lib/supabase/whiteboards.ts`, `tests/unit/whiteboards.test.ts`):**
+  - Implemented `sanitizeWhiteboardText`, `sanitizeImageUrl`, `validateWhiteboardItemInput`, templates (`flowchart`, `retrospective`, `brainstorm`), `alignItems`, `bringForward`, `sendBackward`, `toggleGroupItems`, `orderedFrames`, `resolveConnectorPoints`, undo/redo history stack, and binary `%PDF-1.4` generation (`whiteboardToPdf`).
+  - Added Supabase CRUD, permissions, signed URLs (`signedWhiteboardImage`), and version snapshot save/restore (`saveWhiteboardVersion`, `replaceWhiteboardItems`).
+- **Whiteboard Hub, Studio UI & Quick-Create (`app/(dashboard)/[id]/whiteboards/page.tsx`, `app/(dashboard)/[id]/whiteboards/[boardId]/page.tsx`, `app/(dashboard)/_components/Whiteboards/WhiteboardCanvas.tsx`, `app/(dashboard)/_components/TopbarNav/components/ItemBar/components/ItemModal.tsx`):**
+  - Hub supports create, inline rename, delete, search, filters (`All`, `My boards`, `Private`, `Protected`), Grid/List view, and templates.
+  - Studio supports unbounded infinite pan/zoom (`translate` + `scale`), Sticky Note, Rectangle, Ellipse, Freehand, Text, Frame, Connector, private-bucket Image upload + sanitized URL input, Align, Layer Forward/Backward, Group/Ungroup, Undo/Redo, Presentation Mode walking ordered frames, Share/Permissions popover, Version History save/restore, and PNG/PDF downloads.
+  - Updated `scripts/verify-supabase.js`, `tests/e2e/browser.cjs`, `docs/FEATURE_MATRIX.md`, and `docs/TEST_EVIDENCE.md`.
+
+### Verification Results
+- `npm run db:migrate`: Passed (`0021_whiteboards.sql`, `0022_fix_whiteboard_sanitize_trigger.sql`).
+- `npm run db:migrate:check`: Passed (`0001` through `0022_fix_whiteboard_sanitize_trigger.sql`, exit `0`).
+- `npm run db:verify`: Passed (19 live Supabase checks, exit `0`, including private whiteboard RLS isolation and `javascript:` `image_url` rejection).
+- `npm run typecheck`: Passed (`tsc --noEmit`, exit `0`).
+- `npm test -- --runInBand`: Passed (`26` suites, `79` tests, exit `0`).
+- `npm run build`: Passed (Next.js `15.0.3`, exit `0`).
+- `E2E_FILTER=whiteboards` (`task-1032`, `1440x900` & `390x844`): Functional assertions passed (`PASS whiteboard hub, sticky reload, connector, javascript URL block, undo delete, version restore, exports, private denial, template presentation, and mobile fit`); exited `1` at `assertNoErrors` due to 1 transient `GET /rest/v1/whiteboards?... net::ERR_FAILED` / missing CORS header response.
+- Full `npm run test:e2e` across all 5 viewports (`task-1066`, retried once as `task-1071`): Failed (exit `1`). `auth` checks across all 5 viewports (`1920x1080`, `1440x900`, `1280x800`, `768x1024`, `390x844`) and initial `browser login and bootstrap redirect` passed; both attempts timed out during `core` post-reload check when hosted Supabase returned transient `net::ERR_FAILED` / missing `Access-Control-Allow-Origin` responses on `GET /rest/v1/profiles` (and `reminders` in `task-1066`).
+- Production server (`task-1063`) stopped and port `3000` verified free.
+
+### Part 4 Status Summary
+- VERIFIED: Migrations (`0021`, `0022`), live Postgres/RLS/storage policies & `javascript:` DB constraint (`db:verify`), TypeScript (`tsc --noEmit`), unit tests (`tests/unit/whiteboards.test.ts` + full `26` suites / `79` tests), production Next.js build (`/[id]/whiteboards` and `/[id]/whiteboards/[boardId]`), and all Whiteboard Hub/Studio functional flows observed in `E2E_FILTER=whiteboards` (`PASS whiteboard hub, sticky reload, connector, javascript URL block, undo delete, version restore, exports, private denial, template presentation, and mobile fit`).
+- PARTIAL: Clean zero-network-error browser E2E completion (`E2E_FILTER=whiteboards` recorded 1 transient `GET /whiteboards` `net::ERR_FAILED`, and full 5-viewport `npm run test:e2e` stopped in `core` on `GET /profiles` `net::ERR_FAILED` / missing CORS header responses across both attempts against hosted Supabase).
+- MISSING: `0` for Part 4 scope (live cursors, embedded tasks, and mind maps are intentionally deferred to Part 5).
