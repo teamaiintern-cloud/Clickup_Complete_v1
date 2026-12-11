@@ -28,7 +28,7 @@ import {
 } from "@/lib/supabase/suite";
 import { HubFrame, fieldClass } from "../../_components/Suite/HubFrame";
 
-const HOURS = Array.from({ length: 12 }, (_, index) => index + 8); // 08:00 - 19:00
+const HOURS = Array.from({ length: 16 }, (_, index) => index + 6); // 06:00 - 21:00
 
 const TIMEZONES = [
   { id: "local", label: "Local" },

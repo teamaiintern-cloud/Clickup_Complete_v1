@@ -6,7 +6,7 @@ export const CloseButton = ({ closeEvent }: { closeEvent: () => void }) => {
   const { mutate } = useUpdateTask();
   const { formData } = useTaskFormContext();
   const handleClick = () => {
-    if (formData.id) mutate();
+    if (formData.id) mutate(undefined);
     closeEvent();
   };
   return (

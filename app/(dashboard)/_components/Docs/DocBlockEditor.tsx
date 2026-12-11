@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { EmbeddedListBlock } from "./TiptapDocEditor";
@@ -97,6 +97,13 @@ export default function DocBlockEditor({
   const [wysiwygOpen, setWysiwygOpen] = useState(true);
   const [error, setError] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const wysiwygSaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (wysiwygSaveTimerRef.current) window.clearTimeout(wysiwygSaveTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const remember = () => {
@@ -342,9 +349,20 @@ export default function DocBlockEditor({
           workspaceId={workspaceId}
           onHtmlChange={(_html, plainText) => {
             if (!canEdit) return;
-            const clean = plainText.trim();
-            if (!clean) return;
-            setStatusMessage("Editing in rich WYSIWYG mode");
+            const lines = plainText
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            if (lines.length === 0) return;
+            const nextBlocks: DocBlock[] = lines.map((text) => ({ type: "paragraph", text }));
+            const serialized = serializeBlocks(nextBlocks);
+            onBody(serialized);
+            setStatusMessage("Saving changes…");
+            if (wysiwygSaveTimerRef.current) window.clearTimeout(wysiwygSaveTimerRef.current);
+            wysiwygSaveTimerRef.current = window.setTimeout(() => {
+              onSave(serialized);
+              setStatusMessage("Saved");
+            }, 450);
           }}
           onCreateTaskFromSelection={(quote) => {
             if (!quote.trim() || !canEdit) return;

@@ -2,20 +2,37 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar as CalendarIcon,
+  Check,
   CheckCircle2,
   Circle,
-  Clock,
   Flag,
   Kanban,
   Layers,
   List as ListIcon,
   Plus,
+  UserPlus,
+  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import {
+  assignUserToTask,
+  listWorkspaceProfiles,
+  unassignCurrentUserFromTask,
+  updateTaskDates,
+} from "@/lib/supabase/data";
 import { CuBadge } from "@/components/ui/CuBadge";
+import { CuPopover } from "@/components/ui/CuPopover";
 import { StatusPill } from "@/components/ui/StatusPill";
+
+export interface ContainerTaskAssignee {
+  id: string;
+  name: string;
+  email?: string;
+}
 
 export interface ContainerTaskItem {
   id: string;
@@ -26,7 +43,9 @@ export interface ContainerTaskItem {
   taskName: string;
   status: string;
   priority: string;
+  startDate?: string | null;
   dueDate: string | null;
+  assignees?: ContainerTaskAssignee[];
   taskType?: string;
   linkedListIds?: string[];
 }
@@ -60,6 +79,7 @@ export function ContainerTasksViews({
   onChangeView,
   showSwitcher = true,
   defaultListId,
+  workspaceId: workspaceIdProp,
   onTasksChanged,
   emptyLabel = "No tasks here yet.",
   listNameById,
@@ -69,15 +89,201 @@ export function ContainerTasksViews({
   onChangeView?: (view: ContainerViewMode) => void;
   showSwitcher?: boolean;
   defaultListId?: string;
+  workspaceId?: string;
   onTasksChanged?: () => void;
   emptyLabel?: string;
   listNameById?: Map<string, string>;
 }) {
+  const params = useParams();
+  const queryClient = useQueryClient();
+  const workspaceId =
+    workspaceIdProp || (typeof params?.id === "string" ? params.id : "");
   const [quickTitle, setQuickTitle] = useState("");
   const [creating, setCreating] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [monthOffset, setMonthOffset] = useState(0);
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const [calendarQuickDate, setCalendarQuickDate] = useState<string | null>(null);
+  const [calendarQuickTitle, setCalendarQuickTitle] = useState("");
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+
+  const { data: workspaceMembers = [] } = useQuery({
+    queryKey: ["workspaceProfiles", workspaceId],
+    queryFn: () => listWorkspaceProfiles(workspaceId),
+    enabled: Boolean(workspaceId),
+  });
+
+  const invalidateAllTaskViews = async () => {
+    onTasksChanged?.();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+      queryClient.invalidateQueries({ queryKey: ["folderView"] }),
+      queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+    ]);
+  };
+
+  const handleToggleAssignee = async (task: ContainerTaskItem, userId: string) => {
+    setUpdatingId(task.id);
+    setError("");
+    try {
+      const assigned = (task.assignees ?? []).some((a) => a.id === userId);
+      if (assigned) {
+        await unassignCurrentUserFromTask(userId, task.id);
+      } else {
+        await assignUserToTask(userId, "", "", task.id);
+      }
+      await invalidateAllTaskViews();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update assignee.");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleDateChange = async (
+    taskId: string,
+    field: "startDate" | "dueDate",
+    dateStr: string
+  ) => {
+    setUpdatingId(taskId);
+    setError("");
+    try {
+      const iso = dateStr ? `${dateStr}T${field === "startDate" ? "09:00:00" : "17:00:00"}.000Z` : null;
+      await updateTaskDates(taskId, field === "startDate" ? { startDate: iso } : { dueDate: iso });
+      await invalidateAllTaskViews();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not update date.");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleCalendarQuickCreate = async (dateKey: string) => {
+    if (!calendarQuickTitle.trim() || !defaultListId) return;
+    setCreating(true);
+    setError("");
+    try {
+      const supabase = createClient();
+      const { data: userRes } = await supabase.auth.getUser();
+      const userId = userRes.user?.id;
+      if (!userId) throw new Error("Sign in required.");
+      const { error: err } = await supabase.from("tasks").insert({
+        list_id: defaultListId,
+        creator_id: userId,
+        task_name: calendarQuickTitle.trim(),
+        status: "todo",
+        due_date: `${dateKey}T17:00:00.000Z`,
+      });
+      if (err) throw new Error(err.message);
+      setCalendarQuickTitle("");
+      setCalendarQuickDate(null);
+      await invalidateAllTaskViews();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not create task.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const renderAssigneePicker = (task: ContainerTaskItem) => {
+    const current = task.assignees ?? [];
+    const filteredMembers = workspaceMembers.filter((m) => {
+      const q = assigneeSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        (m.signUpFullName || "").toLowerCase().includes(q) ||
+        (m.signUpEmail || "").toLowerCase().includes(q)
+      );
+    });
+    return (
+      <CuPopover
+        contentClassName="w-60 p-2"
+        onOpenChange={(open) => {
+          if (!open) setAssigneeSearch("");
+        }}
+        trigger={
+          <button
+            type="button"
+            data-testid={`container-task-assignee-${task.id}`}
+            title={
+              current.length > 0
+                ? `Assignees: ${current.map((a) => a.name).join(", ")}`
+                : "Assign team members"
+            }
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex h-6 items-center gap-1 rounded-full border border-cu-border bg-cu-surface px-1.5 text-[10px] text-cu-text-secondary hover:border-cu-accent hover:text-cu-text transition-colors"
+          >
+            {current.length > 0 ? (
+              <span className="flex items-center -space-x-1">
+                {current.slice(0, 3).map((a) => (
+                  <span
+                    key={a.id}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-cu-accent text-[9px] font-semibold text-white ring-1 ring-cu-page"
+                    title={a.name}
+                  >
+                    {(a.name || "?").charAt(0).toUpperCase()}
+                  </span>
+                ))}
+                {current.length > 3 && (
+                  <span className="pl-1.5 text-[9px] text-cu-text-muted">
+                    +{current.length - 3}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <>
+                <UserPlus className="h-3 w-3 text-cu-text-muted" />
+                <span className="hidden md:inline">Assign</span>
+              </>
+            )}
+          </button>
+        }
+      >
+        <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
+          <input
+            value={assigneeSearch}
+            onChange={(e) => setAssigneeSearch(e.target.value)}
+            placeholder="Search workspace members..."
+            className="h-7 w-full rounded border border-cu-border bg-cu-page px-2 text-xs text-cu-text placeholder:text-cu-text-muted focus:border-cu-accent focus:outline-none"
+          />
+          <div className="max-h-48 space-y-0.5 overflow-y-auto">
+            {filteredMembers.length === 0 ? (
+              <p className="px-2 py-2 text-[11px] text-cu-text-muted">No workspace members found.</p>
+            ) : (
+              filteredMembers.map((member) => {
+                const isAssigned = current.some((a) => a.id === member.id);
+                const label = member.signUpFullName || member.signUpEmail || "Member";
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    data-testid={`container-assignee-option-${member.id}`}
+                    disabled={updatingId === task.id}
+                    onClick={() => void handleToggleAssignee(task, member.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                      isAssigned
+                        ? "bg-cu-accent-soft font-medium text-cu-accent-text"
+                        : "text-cu-text hover:bg-cu-hover"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cu-accent text-[10px] font-semibold text-white">
+                        {label.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {isAssigned && <Check className="h-3.5 w-3.5 shrink-0 text-cu-accent" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </CuPopover>
+    );
+  };
 
   const grouped = useMemo(() => {
     return STATUS_COLUMNS.map((col) => ({
@@ -315,17 +521,40 @@ export function ContainerTasksViews({
                           )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2.5 text-[11px] text-cu-text-secondary">
+                        <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-cu-text-secondary">
+                          {renderAssigneePicker(task)}
+                          <label className="inline-flex items-center gap-1 text-[10px] text-cu-text-muted">
+                            <span className="hidden lg:inline">Start</span>
+                            <input
+                              type="date"
+                              aria-label={`Start date for ${task.taskName}`}
+                              data-testid={`container-task-start-${task.id}`}
+                              value={task.startDate ? task.startDate.slice(0, 10) : ""}
+                              disabled={updatingId === task.id}
+                              onChange={(e) =>
+                                void handleDateChange(task.id, "startDate", e.target.value)
+                              }
+                              className="h-6 rounded border border-cu-border bg-cu-surface px-1 text-[10px] text-cu-text focus:border-cu-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1 text-[10px] text-cu-text-muted">
+                            <span className="hidden lg:inline">Due</span>
+                            <input
+                              type="date"
+                              aria-label={`Due date for ${task.taskName}`}
+                              data-testid={`container-task-due-${task.id}`}
+                              value={task.dueDate ? task.dueDate.slice(0, 10) : ""}
+                              disabled={updatingId === task.id}
+                              onChange={(e) =>
+                                void handleDateChange(task.id, "dueDate", e.target.value)
+                              }
+                              className="h-6 rounded border border-cu-border bg-cu-surface px-1 text-[10px] text-cu-text focus:border-cu-accent focus:outline-none"
+                            />
+                          </label>
                           {task.priority && (
                             <span className={`inline-flex items-center gap-1 capitalize ${priorityColor(task.priority)}`}>
                               <Flag className="h-3 w-3" />
                               {task.priority}
-                            </span>
-                          )}
-                          {task.dueDate && (
-                            <span className="inline-flex items-center gap-1 text-cu-text-muted">
-                              <Clock className="h-3 w-3" />
-                              {task.dueDate.slice(0, 10)}
                             </span>
                           )}
                         </div>
@@ -362,9 +591,19 @@ export function ContainerTasksViews({
                       {task.taskName}
                     </Link>
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="text-cu-text-muted">
-                        {task.dueDate ? task.dueDate.slice(0, 10) : task.listName || "No due date"}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {renderAssigneePicker(task)}
+                        <input
+                          type="date"
+                          aria-label={`Board due date for ${task.taskName}`}
+                          value={task.dueDate ? task.dueDate.slice(0, 10) : ""}
+                          disabled={updatingId === task.id}
+                          onChange={(e) =>
+                            void handleDateChange(task.id, "dueDate", e.target.value)
+                          }
+                          className="h-6 rounded border border-cu-border bg-cu-surface px-1 text-[10px] text-cu-text"
+                        />
+                      </div>
                       <select
                         aria-label={`Status for ${task.taskName}`}
                         value={col.key}
@@ -430,22 +669,77 @@ export function ContainerTasksViews({
             {calendarData.cells.map((cell, idx) => (
               <div
                 key={cell.dateKey ?? `empty-${idx}`}
-                className={`min-h-[76px] rounded-md border p-1.5 text-left ${
+                onDragOver={(e) => {
+                  if (cell.dateKey) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const droppedId = e.dataTransfer.getData("text/plain") || dragTaskId;
+                  if (droppedId && cell.dateKey) {
+                    void handleDateChange(droppedId, "dueDate", cell.dateKey);
+                  }
+                  setDragTaskId(null);
+                }}
+                className={`min-h-[82px] rounded-md border p-1.5 text-left transition-colors ${
                   cell.day
-                    ? "border-cu-border bg-cu-surface/40"
+                    ? "border-cu-border bg-cu-surface/40 hover:border-cu-accent/50"
                     : "border-transparent bg-transparent"
                 }`}
               >
-                {cell.day && (
+                {cell.day && cell.dateKey && (
                   <>
-                    <div className="mb-1 text-[10px] font-semibold text-cu-text-muted">
-                      {cell.day}
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-cu-text-muted">
+                        {cell.day}
+                      </span>
+                      {defaultListId && (
+                        <button
+                          type="button"
+                          title={`Add task due ${cell.dateKey}`}
+                          onClick={() => {
+                            setCalendarQuickDate(cell.dateKey);
+                            setCalendarQuickTitle("");
+                          }}
+                          className="rounded p-0.5 text-cu-text-muted hover:bg-cu-hover hover:text-cu-accent"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
+                    {calendarQuickDate === cell.dateKey && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (cell.dateKey) void handleCalendarQuickCreate(cell.dateKey);
+                        }}
+                        className="mb-1 flex items-center gap-1"
+                      >
+                        <input
+                          autoFocus
+                          value={calendarQuickTitle}
+                          onChange={(e) => setCalendarQuickTitle(e.target.value)}
+                          placeholder="New task..."
+                          className="h-5 min-w-0 flex-1 rounded border border-cu-accent bg-cu-page px-1 text-[10px] text-cu-text focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCalendarQuickDate(null)}
+                          className="text-cu-text-muted hover:text-cu-text"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </form>
+                    )}
                     <div className="space-y-1">
                       {cell.tasks.slice(0, 3).map((t) => (
                         <Link
                           key={t.id}
                           href={`/t/${t.id}`}
+                          draggable
+                          onDragStart={(e) => {
+                            setDragTaskId(t.id);
+                            e.dataTransfer.setData("text/plain", t.id);
+                          }}
                           className="block truncate rounded bg-cu-accent-soft px-1 py-0.5 text-[10px] font-medium text-cu-accent-text hover:underline"
                         >
                           {t.taskName}

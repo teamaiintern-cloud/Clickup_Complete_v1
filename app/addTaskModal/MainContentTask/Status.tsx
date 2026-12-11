@@ -39,7 +39,7 @@ const Status = () => {
           className="px-1 min-h-6 min-w-6 border border-gray-200 rounded-lg group hover:border-green-500"
           onClick={() => {
             updateTaskForm("status", TaskStatus.completed);
-            mutate();
+            mutate({ status: TaskStatus.completed });
           }}
         >
           <Icons.Check className="text-[16px] text-gray-200 group-hover:text-green-500" />

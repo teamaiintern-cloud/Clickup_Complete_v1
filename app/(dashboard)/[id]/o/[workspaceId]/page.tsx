@@ -30,6 +30,7 @@ import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import { useGetWorkspaceById } from "@/hooks/useGetWorkspaceById";
 import { useInvalidateHierarchy } from "@/hooks/useWorkspaceHierarchy";
 import { createClient } from "@/lib/supabase/client";
+import { listWorkspaceProfiles } from "@/lib/supabase/data";
 import { createDoc, listDocs } from "@/lib/supabase/docs";
 import { createFolder, createListInHierarchy } from "@/lib/supabase/hierarchy";
 
@@ -103,10 +104,10 @@ export default function SpaceOverviewPage() {
 
       let tasks: ContainerTaskItem[] = [];
       if (listIds.length > 0) {
-        const [{ data: primaryTasks }, { data: timlLinks }] = await Promise.all([
+        const [{ data: primaryTasks }, { data: timlLinks }, profiles] = await Promise.all([
           supabase
             .from("tasks")
-            .select("id, custom_id, list_id, task_name, status, priority, due_date, task_type")
+            .select("id, custom_id, list_id, task_name, status, priority, start_date, due_date, task_type")
             .in("list_id", listIds)
             .is("deleted_at", null)
             .is("archived_at", null)
@@ -115,7 +116,15 @@ export default function SpaceOverviewPage() {
             .from("task_lists")
             .select("task_id, list_id")
             .in("list_id", listIds),
+          workspaceId ? listWorkspaceProfiles(workspaceId).catch(() => []) : Promise.resolve([]),
         ]);
+
+        const profileMap = new Map(
+          profiles.map((p) => [
+            p.id,
+            { id: p.id, name: p.signUpFullName || p.signUpEmail || "Member", email: p.signUpEmail },
+          ])
+        );
 
         const linkedMap = new Map<string, string[]>();
         for (const link of timlLinks ?? []) {
@@ -132,14 +141,32 @@ export default function SpaceOverviewPage() {
         if (extraTaskIds.length > 0) {
           const { data: extraRows } = await supabase
             .from("tasks")
-            .select("id, custom_id, list_id, task_name, status, priority, due_date, task_type")
+            .select("id, custom_id, list_id, task_name, status, priority, start_date, due_date, task_type")
             .in("id", extraTaskIds)
             .is("deleted_at", null)
             .is("archived_at", null);
           extraTasks = extraRows ?? [];
         }
 
-        tasks = [...(primaryTasks ?? []), ...(extraTasks ?? [])].map((t) => {
+        const combined = [...(primaryTasks ?? []), ...(extraTasks ?? [])];
+        const allTaskIds = combined.map((t) => String(t.id));
+        const assigneesMap = new Map<string, Array<{ id: string; name: string; email?: string }>>();
+        if (allTaskIds.length > 0) {
+          const { data: taRows } = await supabase
+            .from("task_assignees")
+            .select("task_id, user_id")
+            .in("task_id", allTaskIds);
+          for (const row of taRows ?? []) {
+            const tid = String(row.task_id);
+            const uid = String(row.user_id);
+            const arr = assigneesMap.get(tid) ?? [];
+            const prof = profileMap.get(uid) ?? { id: uid, name: "Member" };
+            if (!arr.some((a) => a.id === uid)) arr.push(prof);
+            assigneesMap.set(tid, arr);
+          }
+        }
+
+        tasks = combined.map((t) => {
           const id = String(t.id);
           const listId = String(t.list_id);
           const linked = linkedMap.get(id) ?? [listId];
@@ -152,7 +179,9 @@ export default function SpaceOverviewPage() {
             taskName: String(t.task_name),
             status: String(t.status),
             priority: String(t.priority ?? ""),
+            startDate: t.start_date ? String(t.start_date) : null,
             dueDate: t.due_date ? String(t.due_date) : null,
+            assignees: assigneesMap.get(id) ?? [],
             taskType: t.task_type ? String(t.task_type) : "task",
             linkedListIds: linked,
           };
@@ -467,6 +496,7 @@ export default function SpaceOverviewPage() {
             view={activeTab}
             showSwitcher={false}
             defaultListId={lists[0]?.id}
+            workspaceId={workspaceId}
             onTasksChanged={() => void refreshSpace()}
             listNameById={listNameById}
             emptyLabel="No tasks in this space yet. Add a list or create a task above."

@@ -543,18 +543,38 @@ export default function GanttView({ tasks }: { tasks: Task[] }) {
                 ))}
               </div>
               <div className="flex h-6">
-                {dayKeys.map((day, idx) => (
-                  <div
-                    key={day}
-                    className="shrink-0 border-r border-cu-border/30 text-center text-[9px] leading-6 text-cu-text-muted"
-                    style={{ width }}
-                  >
-                    {width >= 20 || idx % 3 === 0 ? day.slice(8) : ""}
-                  </div>
-                ))}
+                {dayKeys.map((day, idx) => {
+                  const isToday = day === new Date().toISOString().slice(0, 10);
+                  return (
+                    <div
+                      key={day}
+                      className={`shrink-0 border-r border-cu-border/30 text-center text-[9px] leading-6 ${
+                        isToday ? "bg-cu-accent-soft font-bold text-cu-accent-text" : "text-cu-text-muted"
+                      }`}
+                      style={{ width }}
+                    >
+                      {width >= 20 || idx % 3 === 0 || isToday ? day.slice(8) : ""}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
+
+          {/* Today vertical indicator */}
+          {(() => {
+            const todayKey = new Date().toISOString().slice(0, 10);
+            const todayIdx = dayKeys.indexOf(todayKey);
+            if (todayIdx < 0) return null;
+            return (
+              <div
+                data-testid="gantt-today-line"
+                title={`Today (${todayKey})`}
+                className="pointer-events-none absolute bottom-0 top-0 z-10 w-0.5 bg-red-500/70"
+                style={{ left: 176 + todayIdx * width + Math.floor(width / 2) }}
+              />
+            );
+          })()}
 
           {/* SVG Dependency Arrows */}
           <svg

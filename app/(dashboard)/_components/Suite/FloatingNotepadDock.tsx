@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckSquare, FileText, NotebookPen, Plus, Trash2, X } from "lucide-react";
-import { createDoc } from "@/lib/supabase/docs";
+import { createDoc, listDocPages, updateDocPage } from "@/lib/supabase/docs";
+import { serializeBlocks } from "@/lib/docs/blocks";
 import { createQuickTask } from "@/lib/supabase/suite";
 
 type NoteEntry = {
@@ -189,9 +190,25 @@ export function FloatingNotepadDock({ workspaceId }: { workspaceId: string }) {
                   <button
                     type="button"
                     onClick={() =>
-                      void createDoc(workspaceId, active.title || "Note Doc", "doc", { visibility: "private" }).then((d) =>
-                        setNotice({ text: "Converted to Doc.", href: `/${workspaceId}/docs/${d.id}` })
-                      )
+                      void (async () => {
+                        const d = await createDoc(workspaceId, active.title || "Note Doc", "doc", {
+                          visibility: "private",
+                        });
+                        if (active.body.trim()) {
+                          const pages = await listDocPages(d.id);
+                          const firstPage = pages[0];
+                          if (firstPage) {
+                            const serialized = serializeBlocks(
+                              active.body
+                                .split(/\r?\n/)
+                                .filter((l) => l.trim().length > 0)
+                                .map((text) => ({ type: "paragraph", text }))
+                            );
+                            await updateDocPage(firstPage.id, { bodyText: serialized });
+                          }
+                        }
+                        setNotice({ text: "Converted to Doc.", href: `/${workspaceId}/docs/${d.id}` });
+                      })()
                     }
                     className="inline-flex h-7 items-center gap-1 rounded border border-cu-border bg-cu-page px-2 text-[11px] text-cu-text-secondary hover:bg-cu-hover"
                   >

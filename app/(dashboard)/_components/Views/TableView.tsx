@@ -9,7 +9,7 @@ import { patchSavedView, persistTaskPlacement, taskDue } from "@/lib/supabase/vi
 import { dateFromDayKey, dueDayKey, groupTasks } from "@/lib/views/viewState";
 import { createClient } from "@/lib/supabase/client";
 import { upsertFieldValue } from "@/lib/supabase/collaboration";
-import { listWorkspaceProfiles } from "@/lib/supabase/data";
+import { listWorkspaceProfiles, updateTaskDates } from "@/lib/supabase/data";
 import { useData } from "@/context/DataProvider/DataProvider";
 import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import { useViewControls } from "./ViewControls";
@@ -18,7 +18,14 @@ import { getClickApps } from "@/lib/supabase/suite";
 const PAGE_SIZE = 20;
 const EDITABLE = ["text", "number", "date", "checkbox", "dropdown"];
 
-type FieldRow = { id: string; name: string; field_type: string; config: { options?: string[] } };
+type FieldOptionRow = { id: string; label: string; color?: string | null; position?: number | null };
+type FieldRow = {
+  id: string;
+  name: string;
+  field_type: string;
+  config: { options?: string[] };
+  custom_field_options?: FieldOptionRow[];
+};
 type ValueRow = { field_id: string; task_id: string; value: unknown };
 
 function columnSettings(config: Record<string, unknown> | undefined) {
@@ -61,7 +68,7 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
       const supabase = createClient();
       const { data, error: fieldError } = await supabase
         .from("custom_field_definitions")
-        .select("id, name, field_type, config")
+        .select("id, name, field_type, config, custom_field_options(id, label, color, position)")
         .or(`list_id.eq.${listId},list_id.is.null`);
       if (fieldError) throw new Error(fieldError.message);
       return ((data ?? []) as FieldRow[]).filter((field) => EDITABLE.includes(field.field_type));
@@ -114,6 +121,7 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
     1 +
     (visible("status") ? 1 : 0) +
     (visible("assignee") ? 1 : 0) +
+    (visible("start") ? 1 : 0) +
     (visible("due") ? 1 : 0) +
     (visible("priority") ? 1 : 0) +
     shownFields.length;
@@ -250,6 +258,14 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
                 style={{ width: widthOf("assignee", 140) }}
               >
                 Assignee
+              </th>
+            ) : null}
+            {visible("start") ? (
+              <th
+                className="border-b border-cu-border px-2 py-2"
+                style={{ width: widthOf("start", 140) }}
+              >
+                Start
               </th>
             ) : null}
             {visible("due") ? (
@@ -411,6 +427,39 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
                         </td>
                       ) : null}
 
+                      {visible("start") ? (
+                        <td className="border-b border-cu-border px-2 py-1">
+                          <input
+                            aria-label={`Table start ${task.taskName}`}
+                            type="date"
+                            defaultValue={
+                              task.startDate
+                                ? (task.startDate instanceof Date
+                                    ? task.startDate.toISOString()
+                                    : String(task.startDate)
+                                  ).slice(0, 10)
+                                : ""
+                            }
+                            className="h-7 w-full rounded border border-cu-border bg-cu-surface px-1.5 text-xs text-cu-text"
+                            onChange={(event) => {
+                              if (!task.id) return;
+                              const iso = event.target.value
+                                ? `${event.target.value}T09:00:00.000Z`
+                                : null;
+                              void updateTaskDates(task.id, { startDate: iso })
+                                .then(() => queryClient.invalidateQueries({ queryKey: ["tasks"] }))
+                                .catch((caught) =>
+                                  setError(
+                                    caught instanceof Error
+                                      ? caught.message
+                                      : "Could not save start date."
+                                  )
+                                );
+                            }}
+                          />
+                        </td>
+                      ) : null}
+
                       {visible("due") ? (
                         <td className="border-b border-cu-border px-2 py-1">
                           <input
@@ -490,6 +539,11 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
                               —
                             </td>
                           ) : null}
+                          {visible("start") ? (
+                            <td className="border-b border-cu-border px-2 py-1 text-xs text-cu-text-muted">
+                              —
+                            </td>
+                          ) : null}
                           {visible("due") ? (
                             <td className="border-b border-cu-border px-2 py-1 text-xs text-cu-text-muted">
                               —
@@ -527,6 +581,7 @@ export default function TableView({ tasks }: { tasks: Task[] }) {
               </td>
             ) : null}
             {visible("assignee") ? <td className="border-t border-cu-border px-2 py-2">—</td> : null}
+            {visible("start") ? <td className="border-t border-cu-border px-2 py-2">—</td> : null}
             {visible("due") ? (
               <td className="border-t border-cu-border px-2 py-2">
                 Scheduled: {tasks.filter((t) => Boolean(t.dueDate)).length}
@@ -602,7 +657,13 @@ function FieldCell({
     );
   }
   if (field.field_type === "dropdown") {
-    const options = Array.isArray(field.config?.options) ? field.config.options : [];
+    const dbOptions = Array.isArray(field.custom_field_options)
+      ? [...field.custom_field_options]
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+          .map((o) => o.label)
+      : [];
+    const configOptions = Array.isArray(field.config?.options) ? field.config.options : [];
+    const options = dbOptions.length > 0 ? dbOptions : configOptions;
     return (
       <select
         data-testid="custom-field-cell"

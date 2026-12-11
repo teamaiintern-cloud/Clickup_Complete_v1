@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Sparkles,
@@ -47,7 +47,7 @@ import {
 } from "@/lib/supabase/phase5";
 import { HubFrame, PrimaryButton, fieldClass } from "../../_components/Suite/HubFrame";
 
-type Citation = { type: "task" | "doc"; id: string; title: string; meta: string };
+type Citation = { type: "task" | "doc" | "space" | "list" | "dashboard" | "goal"; id: string; title: string; meta: string };
 
 const BRAIN_MODEL_ID = "gemini-flash-3.5";
 
@@ -245,6 +245,16 @@ export default function AiHubPage() {
   const [skillPrompt, setSkillPrompt] = useState("");
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const searchParams = useSearchParams();
+  const initialPromptParam = searchParams.get("prompt") || "";
+  const appliedPromptRef = useRef("");
+
+  useEffect(() => {
+    if (initialPromptParam && appliedPromptRef.current !== initialPromptParam) {
+      appliedPromptRef.current = initialPromptParam;
+      setPrompt(initialPromptParam);
+    }
+  }, [initialPromptParam]);
 
   const chats = useQuery({
     queryKey: ["aiChats", workspaceId],

@@ -243,7 +243,7 @@ export default function ClipsPage() {
 
               {activeUrl ? (
                 activeClip.mode === "voice" ? (
-                  <audio controls src={activeUrl} className="w-full" />
+                  <audio ref={mediaRef as React.RefObject<HTMLAudioElement>} controls src={activeUrl} className="w-full" />
                 ) : (
                   <video
                     ref={mediaRef}

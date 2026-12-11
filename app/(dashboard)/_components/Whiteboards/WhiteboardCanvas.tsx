@@ -209,12 +209,36 @@ export type ConvertTaskPayload = {
   assigneeId?: string;
 };
 
+function distributeItems(
+  items: WhiteboardItem[],
+  selectedIds: string[],
+  axis: "horizontal" | "vertical"
+): WhiteboardItem[] {
+  const chosen = items.filter((i) => selectedIds.includes(i.id) && !i.locked);
+  if (chosen.length < 3) return items;
+  const sorted = [...chosen].sort((a, b) => (axis === "horizontal" ? a.x - b.x : a.y - b.y));
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const span = axis === "horizontal" ? last.x - first.x : last.y - first.y;
+  const step = span / (sorted.length - 1);
+  const posById = new Map<string, number>();
+  sorted.forEach((item, idx) => {
+    posById.set(item.id, Math.round((axis === "horizontal" ? first.x : first.y) + step * idx));
+  });
+  return items.map((item) => {
+    const pos = posById.get(item.id);
+    if (pos === undefined) return item;
+    return axis === "horizontal" ? { ...item, x: pos } : { ...item, y: pos };
+  });
+}
+
 export default function WhiteboardCanvas({
   workspaceId = "",
   boardId,
   boardTitle,
   items,
   canEdit,
+  canComment,
   canUndo,
   canRedo,
   initialViewport,
@@ -242,6 +266,7 @@ export default function WhiteboardCanvas({
   boardTitle: string;
   items: WhiteboardItem[];
   canEdit: boolean;
+  canComment?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   initialViewport: WhiteboardViewport;
@@ -272,6 +297,8 @@ export default function WhiteboardCanvas({
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const spacePanRef = useRef(false);
+  const [spacePanning, setSpacePanning] = useState(false);
   const [tool, setTool] = useState<ToolId>("select");
   const [activeShape, setActiveShape] = useState<WhiteboardShapeKind>("rounded_rect");
   const [activeStickyColor, setActiveStickyColor] = useState<string>(STICKY_COLORS[0]);
@@ -758,6 +785,13 @@ export default function WhiteboardCanvas({
         return;
       }
 
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        spacePanRef.current = true;
+        setSpacePanning(true);
+        return;
+      }
+
       const k = e.key.toLowerCase();
       if (k === "v") setTool("select");
       else if (k === "h") setTool("pan");
@@ -769,8 +803,18 @@ export default function WhiteboardCanvas({
       else if (k === "f") setTool("frame");
       else if (k === "c") setTool("comment_pin");
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        spacePanRef.current = false;
+        setSpacePanning(false);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   });
 
   // AI Diagram Generator
@@ -888,7 +932,7 @@ export default function WhiteboardCanvas({
     if (e.button === 2) return;
     const pt = toCanvasPoint(e.clientX, e.clientY);
 
-    if (tool === "pan" || e.button === 1) {
+    if (tool === "pan" || spacePanRef.current || spacePanning || e.button === 1) {
       setDragState({
         mode: "pan",
         startX: e.clientX,
@@ -900,6 +944,9 @@ export default function WhiteboardCanvas({
     }
 
     if (!canEdit) {
+      if (canComment && tool === "comment_pin") {
+        setCommentDrawerItemId("board");
+      }
       setSelectedIds([]);
       return;
     }
@@ -1420,20 +1467,46 @@ export default function WhiteboardCanvas({
           className="absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-cu-border bg-cu-elevated px-2.5 py-1.5 text-xs shadow-cu-4"
         >
           <span className="pr-1 font-semibold text-cu-text">{selectedItems.length} selected</span>
-          <button
-            type="button"
-            onClick={() => commit(alignItems(displayItems, selectedIds, "left"))}
-            className="rounded px-1.5 py-0.5 hover:bg-cu-hover"
-          >
-            Align L
-          </button>
-          <button
-            type="button"
-            onClick={() => commit(alignItems(displayItems, selectedIds, "center"))}
-            className="rounded px-1.5 py-0.5 hover:bg-cu-hover"
-          >
-            Center
-          </button>
+          {(
+            [
+              ["left", "L"],
+              ["center", "C"],
+              ["right", "R"],
+              ["top", "T"],
+              ["middle", "M"],
+              ["bottom", "B"],
+            ] as const
+          ).map(([axis, short]) => (
+            <button
+              key={axis}
+              type="button"
+              title={`Align ${axis}`}
+              onClick={() => commit(alignItems(displayItems, selectedIds, axis))}
+              className="rounded px-1.5 py-0.5 hover:bg-cu-hover"
+            >
+              {short}
+            </button>
+          ))}
+          {selectedItems.length >= 3 ? (
+            <>
+              <button
+                type="button"
+                title="Distribute horizontally"
+                onClick={() => commit(distributeItems(displayItems, selectedIds, "horizontal"))}
+                className="rounded px-1.5 py-0.5 hover:bg-cu-hover"
+              >
+                Dist H
+              </button>
+              <button
+                type="button"
+                title="Distribute vertically"
+                onClick={() => commit(distributeItems(displayItems, selectedIds, "vertical"))}
+                className="rounded px-1.5 py-0.5 hover:bg-cu-hover"
+              >
+                Dist V
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             onClick={() => commit(toggleGroupItems(displayItems, selectedIds, crypto.randomUUID()))}

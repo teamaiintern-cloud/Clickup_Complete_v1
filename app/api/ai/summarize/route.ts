@@ -16,9 +16,37 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => ({}))) as {
     taskId?: string;
+    title?: string;
+    content?: string;
     provider?: string;
   };
   const taskId = (body.taskId ?? "").trim();
+  const rawTitle = (body.title ?? "").trim();
+  const rawContent = (body.content ?? "").trim();
+
+  // Support freeform SyncUp / meeting / doc summaries alongside taskId summaries
+  if (!taskId && (rawTitle || rawContent)) {
+    const promptInput = `${rawTitle}\n${rawContent.slice(0, 5000)}`.trim();
+    const result = await runAiCompletion(
+      "Summarize the ClickUp meeting or document notes in two concise sentences highlighting key decisions and next steps.",
+      promptInput,
+      body.provider,
+      { mode: "summarize" }
+    );
+    if (!result.ok) {
+      return NextResponse.json({
+        summary: `Summary for ${rawTitle || "Notes"}: ${rawContent ? rawContent.slice(0, 220) : "Key discussion points captured."}`,
+        sample: true,
+      });
+    }
+    return NextResponse.json({
+      summary: result.text,
+      provider: result.provider,
+      model: result.model,
+      sample: !result.connected,
+    });
+  }
+
   if (!taskId || !UUID_RE.test(taskId)) {
     return NextResponse.json({ error: "Choose a valid task." }, { status: 400 });
   }

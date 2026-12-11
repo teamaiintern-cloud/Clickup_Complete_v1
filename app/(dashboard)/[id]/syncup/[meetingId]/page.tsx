@@ -330,7 +330,7 @@ export default function SyncUpPage() {
           </span>
           {meeting?.channelId ? (
             <Link
-              href={`/${workspaceId}/chat`}
+              href={`/${workspaceId}/chat?channel=${meeting.channelId}`}
               className="rounded-md border border-cu-border bg-cu-surface px-2.5 py-1 font-medium text-cu-accent-text hover:bg-cu-hover"
             >
               Meeting chat

@@ -133,6 +133,13 @@ export default function TimesheetsPage() {
     [weeklySheets.data, userId]
   );
 
+  useEffect(() => {
+    if (mySheet) {
+      setHourlyRate(String(mySheet.hourlyRate ?? 100));
+      setBudgetHours(String(Math.round((mySheet.budgetMinutes ?? 2400) / 60)));
+    }
+  }, [mySheet?.id, mySheet?.hourlyRate, mySheet?.budgetMinutes]);
+
   const isMyWeekLocked = !isAdmin && mySheet?.status === "approved";
 
   const days = useMemo(
@@ -212,7 +219,7 @@ export default function TimesheetsPage() {
 
   const exportCsv = () => {
     const lines = ["member,started,ended,minutes,billable,notes,tags,status"];
-    for (const entry of scopedEntries) {
+    for (const entry of weekScopedEntries) {
       lines.push(
         [
           `"${(memberNames.get(entry.userId) ?? entry.userId).replaceAll('"', '""')}"`,
@@ -483,6 +490,7 @@ export default function TimesheetsPage() {
                 startedAt: startDate.toISOString(),
                 endedAt: endDate.toISOString(),
                 billable,
+                hourlyRate: effectiveRate,
                 notes,
                 tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean),
               });
@@ -512,9 +520,9 @@ export default function TimesheetsPage() {
         </form>
       )}
 
-      {scopedEntries.length === 0 ? (
+      {weekScopedEntries.length === 0 ? (
         <EmptyCreate
-          title="No time logged yet"
+          title="No time logged this week"
           body="Start the live header timer or log a manual entry for this week."
           label="Start timer"
           onClick={() => void run(async () => { await startTimer(workspaceId, null); })}
@@ -533,7 +541,7 @@ export default function TimesheetsPage() {
           </div>
 
           <ul className="mt-4 divide-y divide-cu-border rounded-xl border border-cu-border bg-cu-surface">
-            {scopedEntries.map((entry) => {
+            {weekScopedEntries.map((entry) => {
               const locked = !isAdmin && entry.status === "approved";
               const isEditing = editingEntryId === entry.id;
               return (

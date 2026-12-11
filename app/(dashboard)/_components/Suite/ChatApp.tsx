@@ -60,6 +60,8 @@ export function ChatApp({ workspaceId, initialChannelId = "" }: { workspaceId: s
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ text: string; href?: string } | null>(null);
   const [body, setBody] = useState("");
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [selectedMentionIds, setSelectedMentionIds] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<"text" | "code">("text");
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -325,17 +327,30 @@ export function ChatApp({ workspaceId, initialChannelId = "" }: { workspaceId: s
   const publish = async (draft: boolean) => {
     if (!channelId || !body.trim()) return;
     await run(async () => {
+      const lowerBody = body.toLowerCase();
+      const matchedIds = new Set<string>(selectedMentionIds);
+      for (const person of people.data ?? []) {
+        const displayName = (person.signUpFullName || person.signUpEmail || "").trim();
+        if (displayName && lowerBody.includes(`@${displayName.toLowerCase()}`)) {
+          matchedIds.add(person.id);
+        }
+      }
+      if (manageMemberId && body.includes("@") && matchedIds.size === 0) {
+        matchedIds.add(manageMemberId);
+      }
       await sendMessage({
         channelId,
         body,
         kind,
         parentId: threadId,
         quoteMessageId: quoteId,
-        mentionIds: manageMemberId && body.includes("@") ? [manageMemberId] : [],
+        mentionIds: Array.from(matchedIds),
         isDraft: draft,
         scheduledAt: scheduleAt ? new Date(scheduleAt).toISOString() : null,
       });
       setBody("");
+      setSelectedMentionIds([]);
+      setMentionQuery(null);
       setQuoteId(null);
       setScheduleAt("");
       await queryClient.invalidateQueries({ queryKey: ["messages", channelId] });
@@ -769,68 +784,114 @@ export function ChatApp({ workspaceId, initialChannelId = "" }: { workspaceId: s
               </div>
 
               {/* Composer */}
-              <form
-                className="flex flex-wrap items-center gap-2 border-t border-cu-border bg-cu-surface/40 p-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void publish(false);
-                }}
-              >
-                <select
-                  className={fieldClass}
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value as "text" | "code")}
-                  aria-label="Message kind"
-                >
-                  <option value="text">Text</option>
-                  <option value="code">Code</option>
-                </select>
-                <input
-                  data-testid="chat-composer"
-                  className={`${fieldClass} min-w-[180px] flex-1`}
-                  value={body}
-                  aria-label="Message"
-                  placeholder={quoteId ? "Quote reply" : threadId ? "Reply in thread…" : "Message"}
-                  onChange={(event) => {
-                    setBody(event.target.value);
-                    const now = Date.now();
-                    if (chatChannelRef.current && now - lastTypingSentRef.current >= 1200) {
-                      lastTypingSentRef.current = now;
-                      void chatChannelRef.current.send({
-                        type: "broadcast",
-                        event: "typing",
-                        payload: { name: names.get(userId ?? "") ?? "Someone" },
-                      });
-                    }
-                  }}
-                />
-                <input
-                  className={fieldClass}
-                  type="datetime-local"
-                  value={scheduleAt}
-                  onChange={(event) => setScheduleAt(event.target.value)}
-                  aria-label="Schedule send"
-                />
-                <input type="file" aria-label="Attachment" onChange={(event) => void onFile(event.target.files?.[0])} className="max-w-[160px] text-[11px]" />
-                <button
-                  type="button"
-                  className="h-8 rounded border border-cu-border bg-cu-page px-2 text-xs text-cu-text-secondary hover:bg-cu-hover"
-                  onClick={() => void publish(true)}
-                >
-                  Save draft
-                </button>
-                <PrimaryButton type="submit" data-testid="chat-send">
-                  <span className="inline-flex items-center gap-1">
-                    <Send className="h-3 w-3" />
-                    Send
-                  </span>
-                </PrimaryButton>
-                {threadId ? (
-                  <button type="button" className="text-xs text-cu-accent-text hover:underline" onClick={() => setThreadId(null)}>
-                    Close thread
-                  </button>
+              <div className="relative border-t border-cu-border bg-cu-surface/40">
+                {mentionQuery !== null && (people.data ?? []).length > 0 ? (
+                  <div
+                    data-testid="chat-mention-picker"
+                    className="absolute bottom-full left-3 z-30 mb-1 max-h-44 w-64 overflow-y-auto rounded-lg border border-cu-border bg-cu-elevated p-1 text-xs shadow-cu-4"
+                  >
+                    {(people.data ?? [])
+                      .filter((p) => {
+                        const q = mentionQuery.toLowerCase();
+                        if (!q) return true;
+                        return (
+                          (p.signUpFullName || "").toLowerCase().includes(q) ||
+                          (p.signUpEmail || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .slice(0, 8)
+                      .map((person) => {
+                        const label = person.signUpFullName || person.signUpEmail || "Member";
+                        return (
+                          <button
+                            key={person.id}
+                            type="button"
+                            data-testid={`chat-mention-option-${person.id}`}
+                            onClick={() => {
+                              const replaced = body.replace(/@[^\s@]*$/, `@${label} `);
+                              setBody(replaced);
+                              setSelectedMentionIds((prev) =>
+                                prev.includes(person.id) ? prev : [...prev, person.id]
+                              );
+                              setMentionQuery(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-cu-text hover:bg-cu-hover"
+                          >
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cu-accent text-[10px] font-semibold text-white">
+                              {label.charAt(0).toUpperCase()}
+                            </span>
+                            <span className="truncate">{label}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
                 ) : null}
-              </form>
+                <form
+                  className="flex flex-wrap items-center gap-2 p-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void publish(false);
+                  }}
+                >
+                  <select
+                    className={fieldClass}
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value as "text" | "code")}
+                    aria-label="Message kind"
+                  >
+                    <option value="text">Text</option>
+                    <option value="code">Code</option>
+                  </select>
+                  <input
+                    data-testid="chat-composer"
+                    className={`${fieldClass} min-w-[180px] flex-1`}
+                    value={body}
+                    aria-label="Message"
+                    placeholder={quoteId ? "Quote reply" : threadId ? "Reply in thread…" : "Message (type @ to mention)"}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setBody(val);
+                      const mentionMatch = val.match(/(?:^|\s)@([^\s@]*)$/);
+                      setMentionQuery(mentionMatch ? mentionMatch[1] : null);
+                      const now = Date.now();
+                      if (chatChannelRef.current && now - lastTypingSentRef.current >= 1200) {
+                        lastTypingSentRef.current = now;
+                        void chatChannelRef.current.send({
+                          type: "broadcast",
+                          event: "typing",
+                          payload: { name: names.get(userId ?? "") ?? "Someone" },
+                        });
+                      }
+                    }}
+                  />
+                  <input
+                    className={fieldClass}
+                    type="datetime-local"
+                    value={scheduleAt}
+                    onChange={(event) => setScheduleAt(event.target.value)}
+                    aria-label="Schedule send"
+                  />
+                  <input type="file" aria-label="Attachment" onChange={(event) => void onFile(event.target.files?.[0])} className="max-w-[160px] text-[11px]" />
+                  <button
+                    type="button"
+                    className="h-8 rounded border border-cu-border bg-cu-page px-2 text-xs text-cu-text-secondary hover:bg-cu-hover"
+                    onClick={() => void publish(true)}
+                  >
+                    Save draft
+                  </button>
+                  <PrimaryButton type="submit" data-testid="chat-send">
+                    <span className="inline-flex items-center gap-1">
+                      <Send className="h-3 w-3" />
+                      Send
+                    </span>
+                  </PrimaryButton>
+                  {threadId ? (
+                    <button type="button" className="text-xs text-cu-accent-text hover:underline" onClick={() => setThreadId(null)}>
+                      Close thread
+                    </button>
+                  ) : null}
+                </form>
+              </div>
             </>
           )}
         </section>

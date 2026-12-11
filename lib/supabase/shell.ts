@@ -19,7 +19,7 @@ export async function loadNavLayout(workspaceId: string): Promise<NavLayout> {
   return data?.nav_layout ? normalizeNav(data.nav_layout) : DEFAULT_NAV;
 }
 
-export async function saveNavLayout(workspaceId: string, layout: NavLayout) {
+export async function saveNavLayout(workspaceId: string, layout: NavLayout): Promise<NavLayout> {
   const userId = await requireCurrentUserId();
   const supabase = createClient();
   const { error } = await supabase.from("user_workspace_settings").upsert(
@@ -27,6 +27,7 @@ export async function saveNavLayout(workspaceId: string, layout: NavLayout) {
     { onConflict: "workspace_id,user_id" }
   );
   assertOk(error, "Could not save navigation.");
+  return layout;
 }
 
 export async function loadLabs(workspaceId: string): Promise<Record<string, boolean>> {
@@ -144,6 +145,15 @@ export async function createPost(workspaceId: string, body: string) {
   assertOk(error, "Could not publish the post.");
 }
 
+export async function updatePost(postId: string, body: string) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("posts")
+    .update({ body: body.trim() })
+    .eq("id", postId);
+  assertOk(error, "Could not update the post.");
+}
+
 export async function deletePost(postId: string) {
   const supabase = createClient();
   const { error } = await supabase.from("posts").delete().eq("id", postId);
@@ -171,6 +181,21 @@ export async function createSkill(workspaceId: string, title: string, prompt: st
     prompt: prompt.trim(),
   });
   assertOk(error, "Could not save the skill.");
+}
+
+export async function updateSkill(skillId: string, title: string, prompt: string) {
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("skills")
+    .update({ title: title.trim(), prompt: prompt.trim() })
+    .eq("id", skillId);
+  assertOk(error, "Could not update the skill.");
+}
+
+export async function deleteSkill(skillId: string) {
+  const supabase = createClient();
+  const { error } = await supabase.from("skills").delete().eq("id", skillId);
+  assertOk(error, "Could not delete the skill.");
 }
 
 export async function listAiChats(workspaceId: string) {

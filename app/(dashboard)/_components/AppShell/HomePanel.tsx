@@ -331,14 +331,16 @@ export default function HomePanel({
           </button>
         </div>
 
-        <SidebarRow
-          href={workspaceId ? `/${workspaceId}/all-tasks` : "/"}
-          active={pathname === `/${workspaceId}/all-tasks`}
-          icon={<Layers className="h-3.5 w-3.5" strokeWidth={1.75} />}
-          onClick={onNavigate}
-        >
-          All Tasks
-        </SidebarRow>
+        {!hidden.has("all-tasks") && (
+          <SidebarRow
+            href={workspaceId ? `/${workspaceId}/all-tasks` : "/"}
+            active={pathname === `/${workspaceId}/all-tasks`}
+            icon={<Layers className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            onClick={onNavigate}
+          >
+            All Tasks
+          </SidebarRow>
+        )}
 
         <form
           className="mt-1 flex gap-1 px-1"
@@ -370,9 +372,20 @@ export default function HomePanel({
       </section>
 
       <section className="mt-3 px-2">
-        <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-cu-text-tertiary">
-          Channels
-        </p>
+        <div className="flex items-center justify-between px-2 pb-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-cu-text-tertiary">
+            Channels
+          </p>
+          {unreadOnly && (
+            <button
+              type="button"
+              onClick={() => setUnreadOnly(false)}
+              className="text-[10px] font-medium text-cu-accent-text hover:underline"
+            >
+              Unread filter on
+            </button>
+          )}
+        </div>
         {(channels.data ?? [])
           .filter((channel) => !channel.archivedAt)
           .map((channel) => (

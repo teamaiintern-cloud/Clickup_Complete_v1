@@ -119,11 +119,12 @@ export async function listWorkspaceTasks(workspaceId: string) {
   const supabase = createClient();
   const { data: spaces, error: spaceError } = await supabase
     .from("spaces")
-    .select("id")
+    .select("id, name")
     .eq("workspace_id", workspaceId);
   assertOk(spaceError, "Could not load spaces.");
   const spaceIds = (spaces ?? []).map((row) => String(row.id));
   if (spaceIds.length === 0) return [];
+  const spaceNameById = new Map((spaces ?? []).map((row) => [String(row.id), String(row.name ?? "")]));
   const { data: lists, error: listError } = await supabase
     .from("lists")
     .select("id, name, space_id")
@@ -133,24 +134,74 @@ export async function listWorkspaceTasks(workspaceId: string) {
   if (listIds.length === 0) return [];
   const { data: tasks, error } = await supabase
     .from("tasks")
-    .select("id, task_name, status, priority, list_id, task_type, due_date, created_at")
+    .select(
+      "id, task_name, status, priority, list_id, task_type, start_date, due_date, created_at, updated_at, time_estimate_minutes, recurrence_rule, archived_at, creator_id"
+    )
     .in("list_id", listIds)
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(500);
   assertOk(error, "Could not load tasks.");
-  const listName = new Map((lists ?? []).map((row) => [String(row.id), String(row.name)]));
-  return (tasks ?? []).map((row) => ({
-    id: String(row.id),
-    name: String(row.task_name),
-    status: String(row.status),
-    priority: String(row.priority ?? ""),
-    listId: String(row.list_id),
-    listName: listName.get(String(row.list_id)) ?? "",
-    taskType: String(row.task_type ?? "task"),
-    dueDate: row.due_date ? String(row.due_date) : "",
-    createdAt: String(row.created_at ?? ""),
-  }));
+
+  const listMeta = new Map(
+    (lists ?? []).map((row) => [
+      String(row.id),
+      { name: String(row.name), spaceId: String(row.space_id) },
+    ])
+  );
+  const taskIds = (tasks ?? []).map((t) => String(t.id));
+  const assigneeIdsMap = new Map<string, string[]>();
+  const tagNamesMap = new Map<string, string[]>();
+  if (taskIds.length > 0) {
+    const [{ data: taRows }, { data: ttRows }] = await Promise.all([
+      supabase.from("task_assignees").select("task_id, user_id").in("task_id", taskIds),
+      supabase.from("task_tags").select("task_id, tags(name)").in("task_id", taskIds),
+    ]);
+    for (const r of taRows ?? []) {
+      const tid = String(r.task_id);
+      const uid = String(r.user_id);
+      const arr = assigneeIdsMap.get(tid) ?? [];
+      if (!arr.includes(uid)) arr.push(uid);
+      assigneeIdsMap.set(tid, arr);
+    }
+    for (const r of ttRows ?? []) {
+      const tid = String(r.task_id);
+      const tagObj = Array.isArray(r.tags) ? r.tags[0] : r.tags;
+      const tname = tagObj && typeof tagObj === "object" && "name" in tagObj ? String((tagObj as Row).name) : "";
+      if (!tname) continue;
+      const arr = tagNamesMap.get(tid) ?? [];
+      if (!arr.includes(tname)) arr.push(tname);
+      tagNamesMap.set(tid, arr);
+    }
+  }
+
+  return (tasks ?? []).map((row) => {
+    const id = String(row.id);
+    const lid = String(row.list_id);
+    const lmeta = listMeta.get(lid);
+    const sid = lmeta?.spaceId ?? "";
+    return {
+      id,
+      name: String(row.task_name),
+      status: String(row.status),
+      priority: String(row.priority ?? ""),
+      listId: lid,
+      listName: lmeta?.name ?? "",
+      spaceId: sid,
+      spaceName: spaceNameById.get(sid) ?? "",
+      taskType: String(row.task_type ?? "task"),
+      startDate: row.start_date ? String(row.start_date) : "",
+      dueDate: row.due_date ? String(row.due_date) : "",
+      createdAt: String(row.created_at ?? ""),
+      updatedAt: String(row.updated_at ?? row.created_at ?? ""),
+      creatorId: row.creator_id ? String(row.creator_id) : "",
+      timeEstimateMinutes: Number(row.time_estimate_minutes ?? 0),
+      recurrenceRule: row.recurrence_rule ? String(row.recurrence_rule) : "",
+      archivedAt: row.archived_at ? String(row.archived_at) : null,
+      assigneeIds: assigneeIdsMap.get(id) ?? [],
+      tagNames: tagNamesMap.get(id) ?? [],
+    };
+  });
 }
 
 export type ChatChannel = {
@@ -386,6 +437,22 @@ export async function updateMessage(
   patch: { body?: string; isPinned?: boolean; isDraft?: boolean; scheduledAt?: string | null; editedAt?: string | null; deletedAt?: string | null }
 ) {
   const supabase = createClient();
+  // Pinning-only updates use the secure RPC so any channel writer can pin/unpin others' messages
+  if (
+    patch.isPinned !== undefined &&
+    patch.body === undefined &&
+    patch.isDraft === undefined &&
+    patch.scheduledAt === undefined &&
+    patch.editedAt === undefined &&
+    patch.deletedAt === undefined
+  ) {
+    const { error } = await supabase.rpc("toggle_chat_message_pin", {
+      p_message_id: messageId,
+      p_pinned: patch.isPinned,
+    });
+    assertOk(error, "Could not update pin state.");
+    return;
+  }
   const db: Row = {};
   if (patch.body !== undefined) db.body = patch.body;
   if (patch.isPinned !== undefined) db.is_pinned = patch.isPinned;
@@ -846,6 +913,7 @@ export async function addManualEntry(input: {
   startedAt: string;
   endedAt: string;
   billable: boolean;
+  hourlyRate?: number;
   notes: string;
   tags: string[];
 }) {
@@ -858,6 +926,7 @@ export async function addManualEntry(input: {
     started_at: input.startedAt,
     ended_at: input.endedAt,
     billable: input.billable,
+    ...(input.hourlyRate !== undefined ? { hourly_rate: input.hourlyRate } : {}),
     notes: input.notes,
     tags: input.tags,
     manual: true,
@@ -1375,6 +1444,12 @@ export async function updateForm(
   if (patch.published !== undefined) db.published = patch.published;
   const { error } = await supabase.from("forms").update(db).eq("id", formId);
   assertOk(error, "Could not update the form.");
+}
+
+export async function deleteForm(formId: string) {
+  const supabase = createClient();
+  const { error } = await supabase.from("forms").delete().eq("id", formId);
+  assertOk(error, "Could not delete the form.");
 }
 
 export async function readPublicForm(token: string) {

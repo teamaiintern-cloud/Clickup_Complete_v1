@@ -443,6 +443,7 @@ export default function DashboardGrid({
                   <div className="flex-1 min-h-0 overflow-auto p-3">
                     <WidgetContent
                       widget={widget}
+                      editMode={editMode}
                       metrics={cardMetrics}
                       tasks={cardTasks}
                       activity={activity}
@@ -541,6 +542,7 @@ export default function DashboardGrid({
             <div className="flex-1 p-5">
               <WidgetContent
                 widget={expandedWidget}
+                editMode={editMode}
                 metrics={computeLocalCardMetrics(tasks, metrics)}
                 tasks={tasks}
                 activity={activity}
@@ -566,6 +568,7 @@ function EmptyChartState({ message }: { message: string }) {
 
 function WidgetContent({
   widget,
+  editMode,
   metrics,
   tasks,
   activity,
@@ -574,6 +577,7 @@ function WidgetContent({
   onUpdateConfig,
 }: {
   widget: DashboardWidgetV2;
+  editMode: boolean;
   metrics: DashboardMetrics;
   tasks: FilterableTask[];
   activity: Array<{ id: string; action: string; createdAt: string }>;
@@ -583,6 +587,8 @@ function WidgetContent({
 }) {
   const { kind } = widget;
   const showLegend = widget.config.showLegend !== false;
+  const [aiReply, setAiReply] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
 
   if (kind === "calculation") {
     return (
@@ -669,7 +675,40 @@ function WidgetContent({
     );
   }
 
-  if (kind === "status" || kind === "bar" || kind === "time_in_status") {
+  if (kind === "time_in_status") {
+    const now = Date.now();
+    const acc = new Map<string, { totalDays: number; count: number }>();
+    for (const t of tasks) {
+      const k = t.status || "todo";
+      const refMs = Date.parse(t.updatedAt || t.createdAt || "") || now;
+      const days = Math.max(0.1, (now - refMs) / 86_400_000);
+      const cur = acc.get(k) ?? { totalDays: 0, count: 0 };
+      cur.totalDays += days;
+      cur.count += 1;
+      acc.set(k, cur);
+    }
+    const data = Array.from(acc.entries()).map(([key, v]) => ({
+      key,
+      label: statusLabel(key),
+      avgDays: Math.round((v.totalDays / Math.max(1, v.count)) * 10) / 10,
+    }));
+    if (data.length === 0) return <EmptyChartState message="No tasks match current filters." />;
+    return (
+      <div className="h-full min-h-[140px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--cu-border)" />
+            <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <YAxis tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
+            <Bar dataKey="avgDays" name="Avg Days" fill="#7B68EE" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    );
+  }
+
+  if (kind === "status" || kind === "bar") {
     const data = metrics.by_status.map((item) => ({ ...item, label: statusLabel(item.key) }));
     if (data.length === 0) return <EmptyChartState message="No tasks match current filters." />;
     return (
@@ -742,7 +781,25 @@ function WidgetContent({
               <XAxis dataKey="key" tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
               <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
               <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
-              <Bar dataKey="count" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+              <Bar
+                dataKey="count"
+                fill="#F59E0B"
+                radius={[4, 4, 0, 0]}
+                className="cursor-pointer"
+                onClick={(entry) => {
+                  const key = String((entry as { key?: string })?.key ?? "");
+                  if (key) {
+                    onDrill({
+                      widgetId: widget.id,
+                      widgetTitle: `${widget.title} (${key})`,
+                      kind,
+                      cardFilterTree: cardFilters,
+                      segmentType: "priority",
+                      segmentValue: key,
+                    });
+                  }
+                }}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -784,7 +841,25 @@ function WidgetContent({
             <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
             <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
             <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
-            <Bar dataKey="count" fill="#5F55EE" radius={[0, 4, 4, 0]} />
+            <Bar
+              dataKey="count"
+              fill="#5F55EE"
+              radius={[0, 4, 4, 0]}
+              className="cursor-pointer"
+              onClick={(entry) => {
+                const name = String((entry as { name?: string })?.name ?? "");
+                if (name) {
+                  onDrill({
+                    widgetId: widget.id,
+                    widgetTitle: `${widget.title} — ${name}`,
+                    kind,
+                    cardFilterTree: cardFilters,
+                    segmentType: "assignee",
+                    segmentValue: name,
+                  });
+                }
+              }}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -799,9 +874,29 @@ function WidgetContent({
       <div className="h-full min-h-[150px]">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" outerRadius={58} innerRadius={28} paddingAngle={2}>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              outerRadius={58}
+              innerRadius={28}
+              paddingAngle={2}
+              onClick={(entry) => {
+                const segKey = String((entry as { key?: string })?.key ?? "");
+                if (segKey) {
+                  onDrill({
+                    widgetId: widget.id,
+                    widgetTitle: `${widget.title} — ${statusLabel(segKey)}`,
+                    kind,
+                    cardFilterTree: cardFilters,
+                    segmentType: kind === "pie_priority" ? "priority" : "status",
+                    segmentValue: segKey,
+                  });
+                }
+              }}
+            >
               {data.map((_, idx) => (
-                <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} className="cursor-pointer" />
               ))}
             </Pie>
             {showLegend ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null}
@@ -812,11 +907,45 @@ function WidgetContent({
     );
   }
 
+  if (kind === "sprint_burndown" || kind === "burndown") {
+    const rawSeries =
+      metrics.created_series.length > 0
+        ? metrics.created_series
+        : [{ day: "Today", created: metrics.total, completed: metrics.completed }];
+    const totalScope = Math.max(metrics.total, rawSeries.reduce((s, r) => s + r.created, 0));
+    let doneSoFar = 0;
+    const data = rawSeries.map((pt, idx) => {
+      doneSoFar += pt.completed;
+      const ideal = Math.max(
+        0,
+        Math.round(totalScope * (1 - idx / Math.max(1, rawSeries.length - 1)))
+      );
+      return {
+        day: pt.day,
+        remaining: Math.max(0, totalScope - doneSoFar),
+        ideal,
+      };
+    });
+    return (
+      <div className="h-full min-h-[150px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--cu-border)" />
+            <XAxis dataKey="day" tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
+            {showLegend ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null}
+            <Line type="monotone" dataKey="remaining" name="Remaining" stroke="#EF4444" strokeWidth={2} />
+            <Line type="monotone" dataKey="ideal" name="Ideal" stroke="#94A3B8" strokeDasharray="4 4" strokeWidth={1.5} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    );
+  }
+
   if (
     kind === "line" ||
     kind === "line_created" ||
-    kind === "sprint_burndown" ||
-    kind === "burndown" ||
     kind === "status_over_time" ||
     kind === "priority_over_time"
   ) {
@@ -842,10 +971,17 @@ function WidgetContent({
   }
 
   if (kind === "area_cumulative" || kind === "sprint_burnup") {
-    const data =
+    const rawSeries =
       metrics.created_series.length > 0
         ? metrics.created_series
         : [{ day: "Today", created: metrics.total, completed: metrics.completed }];
+    let cumCreated = 0;
+    let cumCompleted = 0;
+    const data = rawSeries.map((pt) => {
+      cumCreated += pt.created;
+      cumCompleted += pt.completed;
+      return { day: pt.day, scope: cumCreated, completed: cumCompleted };
+    });
     return (
       <div className="h-full min-h-[150px]">
         <ResponsiveContainer width="100%" height="100%">
@@ -854,8 +990,9 @@ function WidgetContent({
             <XAxis dataKey="day" tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
             <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
             <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
-            <Area type="monotone" dataKey="created" stroke="#5F55EE" fill="#5F55EE33" />
-            <Area type="monotone" dataKey="completed" stroke="#10B981" fill="#10B98133" />
+            {showLegend ? <Legend wrapperStyle={{ fontSize: 11 }} /> : null}
+            <Area type="monotone" dataKey="scope" name="Cumulative Scope" stroke="#5F55EE" fill="#5F55EE33" />
+            <Area type="monotone" dataKey="completed" name="Cumulative Done" stroke="#10B981" fill="#10B98133" />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -881,7 +1018,55 @@ function WidgetContent({
     );
   }
 
-  if (kind === "time_reporting" || kind === "tracked_time" || kind === "timesheet_card" || kind === "time_est_vs_tracked") {
+  if (kind === "time_est_vs_tracked") {
+    const estMinutes = tasks.reduce((sum, t) => sum + Number(t.timeEstimateMinutes ?? 0), 0);
+    const data = [
+      { label: "Estimated (h)", hours: Math.round((estMinutes / 60) * 10) / 10 },
+      { label: "Tracked (h)", hours: Math.round((metrics.time_tracked_minutes / 60) * 10) / 10 },
+    ];
+    return (
+      <div className="h-full min-h-[150px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--cu-border)" />
+            <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <YAxis tick={{ fontSize: 10, fill: "var(--cu-text-muted)" }} />
+            <Tooltip contentStyle={{ background: "var(--cu-elevated)", border: "1px solid var(--cu-border)", fontSize: 12 }} />
+            <Bar dataKey="hours" name="Hours" fill="#10B981" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    );
+  }
+
+  if (kind === "timesheet_card") {
+    if (metrics.time_by_user.length === 0) {
+      return <EmptyChartState message="Log time in Timesheets to see member breakdown." />;
+    }
+    const totalMins = Math.max(1, metrics.time_tracked_minutes);
+    return (
+      <div className="space-y-1.5 text-xs">
+        <div className="flex items-center justify-between text-[11px] text-cu-text-muted pb-1 border-b border-cu-border">
+          <span>Member</span>
+          <span>Logged · Share</span>
+        </div>
+        {metrics.time_by_user.map((row) => (
+          <div key={row.name} className="flex items-center justify-between py-1">
+            <span className="truncate font-medium text-cu-text">{row.name}</span>
+            <span className="shrink-0 text-cu-text-secondary">
+              {(row.minutes / 60).toFixed(1)}h ({Math.round((row.minutes / totalMins) * 100)}%)
+            </span>
+          </div>
+        ))}
+        <div className="border-t border-cu-border pt-1.5 flex items-center justify-between font-semibold text-cu-text">
+          <span>Total</span>
+          <span>{(metrics.time_tracked_minutes / 60).toFixed(1)}h · ${metrics.billable_amount.toFixed(2)}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === "time_reporting" || kind === "tracked_time") {
     if (metrics.time_by_user.length === 0) return <EmptyChartState message="Log time in Timesheets to see member time reporting." />;
     return (
       <div className="h-full min-h-[150px]">
@@ -963,6 +1148,13 @@ function WidgetContent({
 
   if (kind === "markdown") {
     const text = String(widget.config.markdown ?? "");
+    if (!editMode) {
+      return (
+        <div className="h-full overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-cu-text-secondary">
+          {text || "No notes added yet."}
+        </div>
+      );
+    }
     return (
       <textarea
         className="h-full w-full resize-none rounded-md border border-cu-border bg-cu-page p-2 text-xs text-cu-text focus:border-cu-accent focus:outline-none"
@@ -977,17 +1169,19 @@ function WidgetContent({
     const url = String(widget.config.embedUrl ?? "");
     return (
       <div className="flex h-full flex-col gap-2">
-        <input
-          className="h-7 rounded border border-cu-border bg-cu-page px-2 text-xs text-cu-text"
-          defaultValue={url}
-          placeholder="https://example.com"
-          onBlur={(e) => onUpdateConfig({ ...widget.config, embedUrl: e.target.value.trim() })}
-        />
+        {editMode ? (
+          <input
+            className="h-7 rounded border border-cu-border bg-cu-page px-2 text-xs text-cu-text"
+            defaultValue={url}
+            placeholder="https://example.com"
+            onBlur={(e) => onUpdateConfig({ ...widget.config, embedUrl: e.target.value.trim() })}
+          />
+        ) : null}
         {url && isSafeEmbedUrl(url) ? (
           <iframe src={url} title={widget.title} sandbox="allow-scripts allow-same-origin" className="flex-1 w-full rounded border border-cu-border" />
         ) : (
           <div className="flex flex-1 items-center justify-center rounded border border-dashed border-cu-border text-xs text-cu-text-muted">
-            Paste a valid HTTPS URL to embed
+            {editMode ? "Paste a valid HTTPS URL to embed" : "No embed URL configured"}
           </div>
         )}
       </div>
@@ -1004,15 +1198,47 @@ function WidgetContent({
           : kind === "ai_team_standup"
             ? "AI Team StandUp"
             : "AI Executive Summary";
+    const runAiBrief = async () => {
+      setAiLoading(true);
+      try {
+        const res = await fetch("/api/ai/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            message: `Give a concise 2-sentence ${heading} for our ClickUp workspace based on ${metrics.total} tasks (${metrics.completed} done, ${metrics.open} open, ${metrics.overdue} overdue) and ${(metrics.time_tracked_minutes / 60).toFixed(1)}h tracked.`,
+          }),
+        });
+        const data = (await res.json()) as { reply?: string };
+        if (data.reply) setAiReply(data.reply);
+      } catch {
+        // fallback stays visible
+      } finally {
+        setAiLoading(false);
+      }
+    };
     return (
-      <div className="flex h-full flex-col justify-between rounded-lg border border-cu-accent/20 bg-cu-page p-3 text-xs text-cu-text-secondary">
-        <div className="flex items-center gap-1.5 font-semibold text-cu-accent-text">
-          <Sparkles className="h-3.5 w-3.5" /> {heading}
+      <div className="flex h-full flex-col justify-between gap-2 rounded-lg border border-cu-accent/20 bg-cu-page p-3 text-xs text-cu-text-secondary">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-semibold text-cu-accent-text">
+            <Sparkles className="h-3.5 w-3.5" /> {heading}
+          </span>
+          <button
+            type="button"
+            disabled={aiLoading}
+            onClick={() => void runAiBrief()}
+            className="rounded border border-cu-accent/30 bg-cu-accent-soft px-2 py-0.5 text-[10px] font-semibold text-cu-accent-text hover:bg-cu-accent/20 disabled:opacity-50"
+          >
+            {aiLoading ? "Generating…" : "Ask Brain"}
+          </button>
         </div>
-        <p className="mt-1.5 leading-relaxed">
-          Completion is at <strong className="text-cu-text">{pct}%</strong> ({metrics.completed} done,{" "}
-          {metrics.open} open, {metrics.overdue} overdue). Team tracked{" "}
-          <strong className="text-cu-text">{(metrics.time_tracked_minutes / 60).toFixed(1)}h</strong> (${metrics.billable_amount.toFixed(2)} billable).
+        <p className="leading-relaxed whitespace-pre-wrap">
+          {aiReply || (
+            <>
+              Completion is at <strong className="text-cu-text">{pct}%</strong> ({metrics.completed} done,{" "}
+              {metrics.open} open, {metrics.overdue} overdue). Team tracked{" "}
+              <strong className="text-cu-text">{(metrics.time_tracked_minutes / 60).toFixed(1)}h</strong> (${metrics.billable_amount.toFixed(2)} billable).
+            </>
+          )}
         </p>
       </div>
     );

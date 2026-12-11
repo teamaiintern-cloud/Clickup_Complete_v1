@@ -1,118 +1,169 @@
 "use client";
 
-import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useState } from "react";
+import { useParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, X } from "lucide-react";
 import { getInitials } from "../utils/getInitials";
 import { useTaskFormContext } from "@/context/FormProviders/TaskFormProvider";
-import { User } from "@/app/server-actions/types";
-import { Icons } from "@/icons/icons";
+import { Task, User } from "@/app/server-actions/types";
 import { useUpdateTaskForm } from "@/app/(dashboard)/_hooks/useUpdateTaskForm";
-import { useUpdateTask } from "@/hooks/useUpdateTask";
 import { useUser } from "@/context/DataProvider/UserDataProvider";
 import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import getUsersAssignedToWorkspace from "@/app/server-actions/user/getUsersAssignedToWorkspace";
-import { createUserAssociationToTask } from "@/app/server-actions/user2task/createUserAssociationToTask";
-
 import { useData } from "@/context/DataProvider/DataProvider";
-import { checkIfUserAssociationToTaskExist } from "@/app/server-actions/user2task/checkIfUserAssociationToTaskExist";
+import { assignUserToTask, unassignCurrentUserFromTask } from "@/lib/supabase/data";
 
 type UsersListProps = {
   filterUser: string;
+  task?: Task;
 };
 
-export const UsersList = ({ filterUser }: UsersListProps) => {
-  const { workspaceId } = useGetCurrentWorkspace();
-  const { spaceId, listId, taskId } = useData();
+export const UsersList = ({ filterUser, task }: UsersListProps) => {
+  const params = useParams();
+  const { workspaceId: activeWorkspaceId } = useGetCurrentWorkspace();
+  const workspaceId =
+    (typeof params?.id === "string" && params.id) || activeWorkspaceId || "";
+  const { spaceId, listId, taskId: ctxTaskId } = useData();
+  const queryClient = useQueryClient();
 
-  const { data: users = [] } = useQuery<User[]>({
+  const { data: users = [], isLoading } = useQuery<User[]>({
     queryKey: ["users", workspaceId],
     queryFn: () => {
       if (!workspaceId) return Promise.resolve([]);
       return getUsersAssignedToWorkspace(workspaceId);
     },
-    enabled: !!workspaceId,
+    enabled: Boolean(workspaceId),
   });
 
   const { updateTaskForm } = useUpdateTaskForm();
-  const { mutate } = useUpdateTask();
   const { formData } = useTaskFormContext();
   const { userId } = useUser();
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
 
-  const filteredUsers: User[] = users.filter(
-    (singleUser) =>
-      singleUser.signUpFullName !== "Unregistered" &&
-      (singleUser.signUpEmail.includes(filterUser) ||
-        singleUser.signUpFullName.includes(filterUser))
-  );
+  const effectiveTaskId =
+    task?.id || formData.id || (typeof params?.taskId === "string" ? params.taskId : "") || ctxTaskId || "";
+  const currentAssignees: User[] =
+    (formData.id && formData.id === effectiveTaskId ? formData.assignees : task?.assignees) ??
+    formData.assignees ??
+    [];
+
+  const needle = filterUser.trim().toLowerCase();
+  const filteredUsers: User[] = users.filter((singleUser) => {
+    if (singleUser.signUpFullName === "Unregistered") return false;
+    if (!needle) return true;
+    return (
+      (singleUser.signUpEmail || "").toLowerCase().includes(needle) ||
+      (singleUser.signUpFullName || "").toLowerCase().includes(needle)
+    );
+  });
 
   const handleClickOnUser = async (userClicked: User) => {
-    const isAlreadyAssigned = formData.assignees.some(
+    if (!effectiveTaskId || busyUserId) return;
+    setBusyUserId(userClicked.id);
+    setErrorMsg("");
+
+    const isAlreadyAssigned = currentAssignees.some(
       (singleAssignee) => singleAssignee.id === userClicked.id
     );
+    const nextAssignees = isAlreadyAssigned
+      ? currentAssignees.filter((a) => a.id !== userClicked.id)
+      : [...currentAssignees, userClicked];
 
-    if (isAlreadyAssigned) {
-      updateTaskForm(
-        "assignees",
-        formData.assignees.filter(
-          (singleAssignee) => singleAssignee.id !== userClicked.id
-        )
-      );
-      await checkIfUserAssociationToTaskExist(userClicked.id, taskId);
-    } else {
-      updateTaskForm("assignees", [...formData.assignees, userClicked]);
-      await createUserAssociationToTask(
-        userClicked.id,
-        spaceId,
-        listId,
-        taskId
-      );
+    // Optimistic form state update
+    updateTaskForm("assignees", nextAssignees);
+
+    try {
+      if (isAlreadyAssigned) {
+        await unassignCurrentUserFromTask(userClicked.id, effectiveTaskId);
+      } else {
+        await assignUserToTask(userClicked.id, spaceId || "", listId || "", effectiveTaskId);
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        queryClient.invalidateQueries({ queryKey: ["task", effectiveTaskId] }),
+        queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+        queryClient.invalidateQueries({ queryKey: ["folderOverview"] }),
+        queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+      ]);
+    } catch (caught) {
+      // Revert optimistic state on error
+      updateTaskForm("assignees", currentAssignees);
+      setErrorMsg(caught instanceof Error ? caught.message : "Could not update assignee.");
+    } finally {
+      setBusyUserId(null);
     }
-
-    mutate();
   };
 
   return (
-    <ul className="max-h-[308px] overflow-y-scroll custom-scrollbar px-2 py-1">
-      {filteredUsers.map((user) => {
-        const isAssigned = formData.assignees.find(
-          (singleAssignee) => singleAssignee.id === user.id
-        );
-        return (
-          <li
-            className="cursor-pointer"
-            key={user.id}
-            onClick={(e) => {
-              e.stopPropagation();
-              handleClickOnUser(user);
-            }}
-          >
-            <div className="group/item flex items-center gap-3 py-1.5 px-1 rounded-lg hover:bg-gray-100">
-              <span
-                className={`relative flex items-center justify-center rounded-full w-8 h-8 bg-indigo-600 text-white text-md font-bold ml-1 ${
-                  isAssigned &&
-                  "outline outline-[3px] outline-indigo-400 outline-offset-1"
-                }`}
-                key={`${user.id}-add-assignee-element`}
+    <div className="px-2 py-1.5" data-testid="assignee-picker-list">
+      {errorMsg && (
+        <p className="mb-1 px-1 text-[11px] text-red-500" role="alert">
+          {errorMsg}
+        </p>
+      )}
+      {isLoading ? (
+        <p className="px-2 py-3 text-center text-xs text-cu-text-muted">Loading workspace members…</p>
+      ) : filteredUsers.length === 0 ? (
+        <p className="px-2 py-3 text-center text-xs text-cu-text-muted">No workspace members found.</p>
+      ) : (
+        <ul className="max-h-[280px] space-y-0.5 overflow-y-auto custom-scrollbar">
+          {filteredUsers.map((user) => {
+            const isAssigned = currentAssignees.some(
+              (singleAssignee) => singleAssignee.id === user.id
+            );
+            const busy = busyUserId === user.id;
+            return (
+              <li
+                key={user.id}
+                data-testid="assignee-option"
+                data-user-id={user.id}
+                data-assigned={isAssigned ? "true" : "false"}
+                className="cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleClickOnUser(user);
+                }}
               >
-                {getInitials(user.signUpFullName)}
-                {isAssigned && (
-                  <div className="absolute z-10 left-5 top-5 invisible group-hover/item:visible">
-                    <Icons.IoMdCloseCircle
-                      color="red"
-                      className=" bg-white rounded-full"
-                    />
+                <div
+                  className={`group/item flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors ${
+                    isAssigned ? "bg-cu-accent-soft/60" : "hover:bg-cu-hover"
+                  } ${busy ? "opacity-60" : ""}`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-cu-accent text-xs font-bold text-white ${
+                        isAssigned ? "ring-2 ring-cu-accent ring-offset-1 ring-offset-cu-elevated" : ""
+                      }`}
+                    >
+                      {getInitials(user.signUpFullName || user.signUpEmail || "U")}
+                    </span>
+                    <div className="min-w-0">
+                      <p className={`truncate text-xs text-cu-text ${isAssigned ? "font-semibold" : "font-medium"}`}>
+                        {user.signUpFullName || user.signUpEmail}
+                        {userId === user.id ? (
+                          <span className="ml-1 text-[10px] font-normal text-cu-text-muted">(Me)</span>
+                        ) : null}
+                      </p>
+                      {user.signUpEmail && (
+                        <p className="truncate text-[10px] text-cu-text-muted">{user.signUpEmail}</p>
+                      )}
+                    </div>
                   </div>
-                )}
-              </span>
-              <p
-                className={`text-sm text-gray-800 ${isAssigned && " font-semibold"}`}
-              >
-                {userId === user.id ? "Me" : user.signUpFullName}
-              </p>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                  {isAssigned ? (
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cu-accent text-white">
+                      <Check className="h-3 w-3 group-hover/item:hidden" />
+                      <X className="hidden h-3 w-3 group-hover/item:block" />
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 };

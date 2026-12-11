@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Megaphone, Trash2 } from "lucide-react";
+import { Check, CheckSquare, Megaphone, Pencil, Trash2, X } from "lucide-react";
 import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import { useCurrentAuthUser } from "@/hooks/useCurrentAuthUser";
+import { createClient } from "@/lib/supabase/client";
 import { listWorkspaceProfiles } from "@/lib/supabase/data";
-import { createPost, deletePost, listPosts } from "@/lib/supabase/shell";
+import { createPost, deletePost, listPosts, updatePost } from "@/lib/supabase/shell";
 import { createQuickTask } from "@/lib/supabase/suite";
 import { EmptyCreate, HubFrame, PrimaryButton, fieldClass } from "../../_components/Suite/HubFrame";
 
@@ -20,6 +21,8 @@ export default function PostsPage() {
   const queryClient = useQueryClient();
   const [body, setBody] = useState("");
   const [category, setCategory] = useState<"Announcement" | "Update" | "Idea">("Update");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
   const [notice, setNotice] = useState<{ text: string; href?: string } | null>(null);
   const [error, setError] = useState("");
 
@@ -28,6 +31,25 @@ export default function PostsPage() {
     queryFn: () => listPosts(workspaceId),
     enabled: Boolean(workspaceId),
   });
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`posts-live:${workspaceId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "posts", filter: `workspace_id=eq.${workspaceId}` },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["posts", workspaceId] });
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [workspaceId, queryClient]);
+
   const people = useQuery({
     queryKey: ["peopleProfiles", workspaceId],
     queryFn: () => listWorkspaceProfiles(workspaceId),
@@ -102,44 +124,102 @@ export default function PostsPage() {
         />
       ) : (
         <ul className="space-y-2.5">
-          {(posts.data ?? []).map((post) => (
-            <li key={post.id} className="rounded-xl border border-cu-border bg-cu-surface p-3.5 text-sm space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs text-cu-text-muted">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-cu-text">
-                  <Megaphone className="h-3.5 w-3.5 text-cu-accent-text" />
-                  {names.get(post.authorId) ?? "Member"}
-                </span>
-                <span>{new Date(post.createdAt).toLocaleString()}</span>
-              </div>
-              <p className="whitespace-pre-wrap text-cu-text">{post.body}</p>
-              <div className="flex items-center gap-3 pt-1 text-[11px] text-cu-text-secondary">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void createQuickTask(workspaceId, post.body.slice(0, 100), post.body)
-                      .then((t) => setNotice({ text: "Task created from post.", href: `/t/${t.id}` }))
-                      .catch((caught) => setError(caught instanceof Error ? caught.message : "Could not create task."))
-                  }
-                  className="inline-flex items-center gap-1 hover:text-cu-accent-text"
-                >
-                  <CheckSquare className="h-3 w-3" /> Convert to task
-                </button>
-                {post.authorId === userId ? (
+          {(posts.data ?? []).map((post) => {
+            const isEditing = editingId === post.id;
+            return (
+              <li
+                key={post.id}
+                data-testid="post-item"
+                className="rounded-xl border border-cu-border bg-cu-surface p-3.5 text-sm space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs text-cu-text-muted">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-cu-text">
+                    <Megaphone className="h-3.5 w-3.5 text-cu-accent-text" />
+                    {names.get(post.authorId) ?? "Member"}
+                  </span>
+                  <span>{new Date(post.createdAt).toLocaleString()}</span>
+                </div>
+                {isEditing ? (
+                  <div className="space-y-2">
+                    <textarea
+                      className="w-full rounded-md border border-cu-border bg-cu-page px-2.5 py-1.5 text-sm text-cu-text focus:border-cu-accent focus:outline-none"
+                      rows={3}
+                      value={editBody}
+                      onChange={(e) => setEditBody(e.target.value)}
+                      aria-label="Edit post body"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!editBody.trim()) return;
+                          setError("");
+                          void updatePost(post.id, editBody)
+                            .then(() => {
+                              setEditingId(null);
+                              return queryClient.invalidateQueries({ queryKey: ["posts", workspaceId] });
+                            })
+                            .catch((caught) =>
+                              setError(caught instanceof Error ? caught.message : "Could not update post.")
+                            );
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-md bg-cu-accent px-2.5 text-xs font-semibold text-white hover:bg-cu-accent-hover"
+                      >
+                        <Check className="h-3.5 w-3.5" /> Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-cu-border px-2.5 text-xs text-cu-text-secondary hover:bg-cu-hover"
+                      >
+                        <X className="h-3.5 w-3.5" /> Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap text-cu-text">{post.body}</p>
+                )}
+                <div className="flex items-center gap-3 pt-1 text-[11px] text-cu-text-secondary">
                   <button
                     type="button"
                     onClick={() =>
-                      void deletePost(post.id)
-                        .then(() => queryClient.invalidateQueries({ queryKey: ["posts", workspaceId] }))
-                        .catch((caught) => setError(caught instanceof Error ? caught.message : "Could not delete post."))
+                      void createQuickTask(workspaceId, post.body.slice(0, 100), post.body)
+                        .then((t) => setNotice({ text: "Task created from post.", href: `/t/${t.id}` }))
+                        .catch((caught) => setError(caught instanceof Error ? caught.message : "Could not create task."))
                     }
-                    className="inline-flex items-center gap-1 hover:text-red-500"
+                    className="inline-flex items-center gap-1 hover:text-cu-accent-text"
                   >
-                    <Trash2 className="h-3 w-3" /> Delete
+                    <CheckSquare className="h-3 w-3" /> Convert to task
                   </button>
-                ) : null}
-              </div>
-            </li>
-          ))}
+                  {post.authorId === userId ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(post.id);
+                          setEditBody(post.body);
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-cu-accent-text"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void deletePost(post.id)
+                            .then(() => queryClient.invalidateQueries({ queryKey: ["posts", workspaceId] }))
+                            .catch((caught) => setError(caught instanceof Error ? caught.message : "Could not delete post."))
+                        }
+                        className="inline-flex items-center gap-1 hover:text-red-500"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </HubFrame>

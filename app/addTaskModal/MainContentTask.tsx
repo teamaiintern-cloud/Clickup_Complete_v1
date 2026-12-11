@@ -12,7 +12,7 @@ import {
   Tag as TagIcon,
 } from "lucide-react";
 import { useTaskById } from "@/hooks/useTaskById";
-import { findTaskLocation } from "@/lib/supabase/data";
+import { findTaskLocation, updateTaskDates } from "@/lib/supabase/data";
 import {
   createCustomTaskType,
   listCustomTaskTypes,
@@ -316,6 +316,66 @@ export default function MainContentTask() {
           <Status />
           <Assignees />
           <Priority />
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-1.5 text-cu-text-secondary">
+              <span className="w-16 shrink-0 font-medium text-cu-text-muted">Start</span>
+              <input
+                type="date"
+                aria-label="Task Start Date"
+                data-testid="task-detail-start-date"
+                value={
+                  task?.startDate
+                    ? (task.startDate instanceof Date
+                        ? task.startDate.toISOString()
+                        : String(task.startDate)
+                      ).slice(0, 10)
+                    : ""
+                }
+                onChange={(e) => {
+                  const iso = e.target.value ? `${e.target.value}T09:00:00.000Z` : null;
+                  void updateTaskDates(taskId, { startDate: iso }).then(() =>
+                    Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
+                      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+                      queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+                      queryClient.invalidateQueries({ queryKey: ["folderView"] }),
+                      queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+                    ])
+                  );
+                }}
+                className="h-7 rounded-md border border-cu-border bg-cu-page px-2 text-xs text-cu-text focus:border-cu-accent focus:outline-none"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-cu-text-secondary">
+              <span className="w-16 shrink-0 font-medium text-cu-text-muted">Due</span>
+              <input
+                type="date"
+                aria-label="Task Due Date"
+                data-testid="task-detail-due-date"
+                value={
+                  task?.dueDate
+                    ? (task.dueDate instanceof Date
+                        ? task.dueDate.toISOString()
+                        : String(task.dueDate)
+                      ).slice(0, 10)
+                    : ""
+                }
+                onChange={(e) => {
+                  const iso = e.target.value ? `${e.target.value}T17:00:00.000Z` : null;
+                  void updateTaskDates(taskId, { dueDate: iso }).then(() =>
+                    Promise.all([
+                      queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
+                      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+                      queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+                      queryClient.invalidateQueries({ queryKey: ["folderView"] }),
+                      queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+                    ])
+                  );
+                }}
+                className="h-7 rounded-md border border-cu-border bg-cu-page px-2 text-xs text-cu-text focus:border-cu-accent focus:outline-none"
+              />
+            </label>
+          </div>
         </div>
 
         {/* Collapsible ClickUp 4.0 Task View Sections */}

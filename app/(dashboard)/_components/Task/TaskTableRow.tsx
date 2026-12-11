@@ -14,6 +14,7 @@ import { EditStatus } from "./EditStatus";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { persistTaskPlacement } from "@/lib/supabase/views";
+import { updateTaskDates } from "@/lib/supabase/data";
 import { useData } from "@/context/DataProvider/DataProvider";
 import { formatMinutesLabel, formatRelativeDate } from "@/lib/dateHelpers";
 import { Layers, Lock } from "lucide-react";
@@ -72,6 +73,32 @@ export const TaskTableRow = ({
   const due = formatRelativeDate(row.original.dueDate);
   const est = formatMinutesLabel(row.original.timeEstimateMinutes);
   const tags = row.original.tags ?? [];
+
+  const toDateInputValue = (d?: Date | string | null) => {
+    if (!d) return "";
+    const dt = d instanceof Date ? d : new Date(d);
+    if (Number.isNaN(dt.getTime())) return "";
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  };
+
+  const handleDateChange = async (field: "startDate" | "dueDate", raw: string) => {
+    if (!row.original.id) return;
+    const iso = raw
+      ? new Date(`${raw}T${field === "startDate" ? "09:00:00" : "17:00:00"}`).toISOString()
+      : null;
+    try {
+      await updateTaskDates(row.original.id, { [field]: iso });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        queryClient.invalidateQueries({ queryKey: ["task", row.original.id] }),
+        queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+        queryClient.invalidateQueries({ queryKey: ["folderOverview"] }),
+        queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+      ]);
+    } catch {
+      // Keep UI responsive
+    }
+  };
 
   return (
     <tr
@@ -215,12 +242,15 @@ export const TaskTableRow = ({
       <td
         className="relative border-b border-cu-border px-2 py-1.5 hover:outline hover:outline-1 hover:outline-cu-border-strong hover:rounded cursor-pointer"
         key={`assignees-${row.original.id}`}
-        onClick={() => {
+        data-testid="list-row-assignee-cell"
+        onClick={(e) => {
+          e.stopPropagation();
+          setFormData(row.original);
           setTaskRowEditableCell("assignee");
           provideTaskId(row.original.id);
         }}
       >
-        <div className="flex flex-row" key={`user-initials-${row.original.id}`}>
+        <div className="flex flex-row items-center gap-0.5" key={`user-initials-${row.original.id}`}>
           {row.original.assignees && row.original.assignees?.length > 0 ? (
             row.original.assignees.map((singleAssignee) => (
               <UserInitials key={singleAssignee.id} user={singleAssignee} />
@@ -229,25 +259,50 @@ export const TaskTableRow = ({
             <Icons.HiOutlineUserAdd color="gray" size={16} />
           )}
           {taskRowEditableCell === "assignee" && (
-            <div className="absolute top-10 z-10">
-              <EditAssignee setTaskRowEditableCell={setTaskRowEditableCell} />
+            <div className="absolute left-0 top-10 z-40">
+              <EditAssignee
+                setTaskRowEditableCell={setTaskRowEditableCell}
+                task={row.original}
+              />
             </div>
           )}
         </div>
       </td>
 
-      <td className="border-b border-cu-border px-2 py-1.5 text-xs">
-        <span
-          className={
+      <td
+        className="border-b border-cu-border px-2 py-1.5 text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          type="date"
+          data-testid="list-row-start-date"
+          aria-label={`Start date for ${row.original.taskName}`}
+          defaultValue={toDateInputValue(row.original.startDate)}
+          key={`start-${row.original.id}-${toDateInputValue(row.original.startDate)}`}
+          onChange={(e) => void handleDateChange("startDate", e.target.value)}
+          className="h-6 w-[112px] rounded border border-transparent bg-transparent px-1 text-[11px] text-cu-text-secondary hover:border-cu-border focus:border-cu-accent focus:bg-cu-surface focus:outline-none"
+        />
+      </td>
+
+      <td
+        className="border-b border-cu-border px-2 py-1.5 text-xs"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          type="date"
+          data-testid="list-row-due-date"
+          aria-label={`Due date for ${row.original.taskName}`}
+          defaultValue={toDateInputValue(row.original.dueDate)}
+          key={`due-${row.original.id}-${toDateInputValue(row.original.dueDate)}`}
+          onChange={(e) => void handleDateChange("dueDate", e.target.value)}
+          className={`h-6 w-[112px] rounded border border-transparent bg-transparent px-1 text-[11px] hover:border-cu-border focus:border-cu-accent focus:bg-cu-surface focus:outline-none ${
             due.tone === "overdue"
               ? "font-semibold text-red-500"
               : due.tone === "today"
                 ? "font-semibold text-amber-600 dark:text-amber-400"
                 : "text-cu-text-secondary"
-          }
-        >
-          {due.label}
-        </span>
+          }`}
+        />
       </td>
 
       {showTime && (
@@ -259,7 +314,11 @@ export const TaskTableRow = ({
       {showPriority && (
         <td
           className="border-b border-cu-border px-2 py-1.5 hover:outline hover:outline-1 hover:outline-cu-border-strong hover:rounded cursor-pointer text-left text-sm"
-          onClick={() => setTaskRowEditableCell("priority")}
+          onClick={(e) => {
+            e.stopPropagation();
+            setFormData(row.original);
+            setTaskRowEditableCell("priority");
+          }}
         >
           <div className="flex flex-row items-center gap-2 w-24">
             <Priority taskPriority={row.original.priority} />
@@ -275,7 +334,11 @@ export const TaskTableRow = ({
 
       <td
         className="relative border-b border-cu-border px-2 py-1.5 hover:outline hover:outline-1 hover:outline-cu-border-strong hover:rounded cursor-pointer text-left text-sm"
-        onClick={() => setTaskRowEditableCell("status-right")}
+        onClick={(e) => {
+          e.stopPropagation();
+          setFormData(row.original);
+          setTaskRowEditableCell("status-right");
+        }}
       >
         <StatusBadge
           taskStatus={row.original.status}

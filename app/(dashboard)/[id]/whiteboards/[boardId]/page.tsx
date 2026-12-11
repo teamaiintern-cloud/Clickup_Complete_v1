@@ -196,6 +196,7 @@ export default function WhiteboardEditorPage() {
 
   const board = boardQuery.data ?? null;
   const canEdit = accessQuery.data === "edit";
+  const canComment = accessQuery.data === "edit" || accessQuery.data === "comment";
   const prefs: WhiteboardPreferences = board?.preferences ?? DEFAULT_WB_PREFS;
 
   useEffect(() => {
@@ -241,6 +242,13 @@ export default function WhiteboardEditorPage() {
               })
               .catch(() => undefined);
           }, 120);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "whiteboard_comments", filter: `whiteboard_id=eq.${boardId}` },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["whiteboardComments", boardId] });
         }
       )
       .on("broadcast", { event: "cursor" }, ({ payload }) => {
@@ -884,6 +892,7 @@ export default function WhiteboardEditorPage() {
           boardTitle={titleDraft || board.title}
           items={history.present}
           canEdit={canEdit}
+          canComment={canComment}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}
           initialViewport={board.viewport}

@@ -77,7 +77,7 @@ export const EditStatus = ({
             onClick={async (e) => {
               e.stopPropagation();
               updateTaskForm("status", statusValue);
-              mutate();
+              mutate({ status: statusValue });
               if (formData.id && (formData.statusId || formData.statusLabel)) {
                 await updateTaskExtendedFields(formData.id, {
                   statusId: null,

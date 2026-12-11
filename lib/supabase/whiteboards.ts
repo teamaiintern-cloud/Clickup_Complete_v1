@@ -394,18 +394,33 @@ export async function upsertWhiteboardItems(items: WhiteboardItem[]) {
   assertOk(error, "Could not save whiteboard items.");
 }
 
-export async function replaceWhiteboardItems(boardId: string, items: WhiteboardItem[]) {
-  const supabase = createClient();
-  const existing = await listWhiteboardItems(boardId);
-  const keepIds = new Set(items.map((item) => item.id));
-  const toDelete = existing.filter((item) => !keepIds.has(item.id)).map((item) => item.id);
+const replaceQueues = new Map<string, Promise<void>>();
 
-  if (items.length > 0) {
-    await upsertWhiteboardItems(items);
-  }
-  if (toDelete.length > 0) {
-    const { error } = await supabase.from("whiteboard_items").delete().in("id", toDelete);
-    assertOk(error, "Could not remove deleted whiteboard items.");
+export async function replaceWhiteboardItems(boardId: string, items: WhiteboardItem[]) {
+  const prev = replaceQueues.get(boardId) ?? Promise.resolve();
+  const next = prev
+    .catch(() => undefined)
+    .then(async () => {
+      const supabase = createClient();
+      const existing = await listWhiteboardItems(boardId);
+      const keepIds = new Set(items.map((item) => item.id));
+      const toDelete = existing.filter((item) => !keepIds.has(item.id)).map((item) => item.id);
+
+      if (items.length > 0) {
+        await upsertWhiteboardItems(items);
+      }
+      if (toDelete.length > 0) {
+        const { error } = await supabase.from("whiteboard_items").delete().in("id", toDelete);
+        assertOk(error, "Could not remove deleted whiteboard items.");
+      }
+    });
+  replaceQueues.set(boardId, next);
+  try {
+    await next;
+  } finally {
+    if (replaceQueues.get(boardId) === next) {
+      replaceQueues.delete(boardId);
+    }
   }
 }
 

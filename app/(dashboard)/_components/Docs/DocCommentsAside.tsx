@@ -90,7 +90,8 @@ export default function DocCommentsAside({
         onSubmit={(event) => {
           event.preventDefault();
           if (!comment.trim() || !pageId || !canComment) return;
-          void addInlineComment(pageId, "Page", comment)
+          const selectedQuote = window.getSelection()?.toString().trim().slice(0, 140) || "Page";
+          void addInlineComment(pageId, selectedQuote, comment)
             .then(() => {
               setComment("");
               return comments.refetch();

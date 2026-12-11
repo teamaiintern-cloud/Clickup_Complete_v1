@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { motion } from "motion/react";
 import { useParams, useRouter } from "next/navigation";
@@ -10,6 +10,9 @@ import TaskTopMenu from "./TaskTopMenu";
 import { findTaskLocation } from "@/lib/supabase/data";
 import { rememberOpenTask } from "@/lib/supabase/suite";
 import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
+import { useTaskById } from "@/hooks/useTaskById";
+import { useTaskFormContext } from "@/context/FormProviders/TaskFormProvider";
+import { useData } from "@/context/DataProvider/DataProvider";
 import { taskModalSpring } from "@/lib/motion";
 
 export default function AddTaskModal() {
@@ -20,12 +23,33 @@ export default function AddTaskModal() {
   const queryClient = useQueryClient();
   const taskId = String(params?.taskId ?? "");
   const { workspaceId: activeWorkspaceId } = useGetCurrentWorkspace();
+  const { data: hydratedTask } = useTaskById(taskId);
+  const { setFormData } = useTaskFormContext();
+  const { setTaskId, setListId, setSpaceId } = useData();
 
   const locationQuery = useQuery({
     queryKey: ["taskLocation", taskId],
     queryFn: () => findTaskLocation(taskId),
     enabled: Boolean(taskId),
   });
+
+  useEffect(() => {
+    if (taskId) setTaskId(taskId);
+  }, [taskId, setTaskId]);
+
+  useEffect(() => {
+    if (locationQuery.data?.listId) setListId(locationQuery.data.listId);
+    if (locationQuery.data?.spaceId) setSpaceId(locationQuery.data.spaceId);
+  }, [locationQuery.data, setListId, setSpaceId]);
+
+  useEffect(() => {
+    if (hydratedTask) {
+      setFormData({
+        ...hydratedTask,
+        id: hydratedTask.id || taskId,
+      });
+    }
+  }, [hydratedTask, taskId, setFormData]);
 
   const navigateAwaySafely = () => {
     setOpen(false);

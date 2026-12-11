@@ -1,10 +1,12 @@
+"use client";
+
 import { EditAssignee } from "@/app/(dashboard)/_components/Task/EditAssignee";
 import { UserInitials } from "@/app/(dashboard)/_components/Task/UserInitials";
 import { useUpdateTaskForm } from "@/app/(dashboard)/_hooks/useUpdateTaskForm";
-
 import { useTaskById } from "@/hooks/useTaskById";
-import { useUpdateTask } from "@/hooks/useUpdateTask";
 import { Icons } from "@/icons/icons";
+import { setTaskAssignees } from "@/lib/supabase/data";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import React, { useState } from "react";
 import Skeleton from "react-loading-skeleton";
@@ -14,45 +16,63 @@ const Assignees = () => {
   const taskId = params.taskId as string;
 
   const { data: task, isLoading } = useTaskById(taskId);
-
   const [openUserList, setOpenUserList] = useState(false);
-
   const { updateTaskForm } = useUpdateTaskForm();
-  const { mutate } = useUpdateTask();
+  const queryClient = useQueryClient();
+
+  const handleClear = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!taskId) return;
+    updateTaskForm("assignees", []);
+    await setTaskAssignees(taskId, []);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
+      queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+      queryClient.invalidateQueries({ queryKey: ["folderOverview"] }),
+      queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+    ]);
+  };
+
   return (
     <div className="flex justify-between gap-1">
-      <button className="flex items-center gap-2  h-9 font-sans text-sm text-gray-600">
-        <Icons.PersonIcon className=" text-[16px] text-gray-600" />
+      <button
+        type="button"
+        onClick={() => setOpenUserList((prev) => !prev)}
+        className="flex h-9 items-center gap-2 font-sans text-sm text-cu-text-secondary hover:text-cu-text"
+      >
+        <Icons.PersonIcon className="text-[16px] text-cu-text-muted" />
         Assignees
       </button>
       <div
-        className="flex flex-row items-center relative w-full cursor-pointer ml-4"
+        data-testid="task-detail-assignees"
+        className="relative ml-4 flex w-full cursor-pointer flex-row items-center gap-1 rounded-md px-1 hover:bg-cu-hover/60"
         onClick={() => setOpenUserList(true)}
       >
         {isLoading ? (
           <Skeleton width={120} height={26} borderRadius={4} />
-        ) : (
-          Array.isArray(task?.assignees) &&
-          task!.assignees.length > 0 &&
-          task!.assignees.map((singleAssignee) => (
+        ) : Array.isArray(task?.assignees) && task.assignees.length > 0 ? (
+          task.assignees.map((singleAssignee) => (
             <UserInitials key={singleAssignee.id} user={singleAssignee} />
           ))
+        ) : (
+          <span className="text-xs text-cu-text-muted">Empty</span>
         )}
 
         {openUserList && (
-          <div className="absolute top-10">
-            <EditAssignee setOpenUserList={setOpenUserList} />
+          <div className="absolute left-0 top-10 z-40">
+            <EditAssignee setOpenUserList={setOpenUserList} task={task ?? undefined} />
           </div>
         )}
       </div>
       <button
-        className="px-1 min-h-6 min-w-6 items-center rounded-lg group-hover:flex hover:bg-gray-100"
-        onClick={() => {
-          updateTaskForm("assignees", []);
-          mutate();
-        }}
+        type="button"
+        title="Clear assignees"
+        aria-label="Clear assignees"
+        className="min-h-6 min-w-6 items-center rounded-lg px-1 text-cu-text-muted hover:bg-cu-hover hover:text-cu-text"
+        onClick={(e) => void handleClear(e)}
       >
-        <Icons.CloseIcon className="text-[16px] text-gray-500" />
+        <Icons.CloseIcon className="text-[16px]" />
       </button>
     </div>
   );

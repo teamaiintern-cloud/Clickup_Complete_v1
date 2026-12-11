@@ -3,20 +3,13 @@
 import React, { useState } from "react";
 import { Calendar, GanttChartSquare, Kanban, List, Table2 } from "lucide-react";
 import ButtonVariant1 from "../../../../components/ButtonVariant1";
-import ViewBarNavTop from "./ViewBarNavTop";
 
 interface Props {
-  setSubBarNavHeaderActive: React.Dispatch<React.SetStateAction<boolean>>;
-  subBarNavHeaderActive: boolean;
-  setSubBarNavFilterActive: React.Dispatch<React.SetStateAction<boolean>>;
   activeView?: string;
   onSelectView?: (view: string) => void;
 }
 
 const SubBarNavTop = ({
-  setSubBarNavHeaderActive,
-  subBarNavHeaderActive,
-  setSubBarNavFilterActive,
   activeView: controlledActiveView,
   onSelectView,
 }: Props) => {
@@ -75,12 +68,6 @@ const SubBarNavTop = ({
           Table
         </ButtonVariant1>
       </div>
-      <ViewBarNavTop
-        activeButton={activeButton}
-        setSubBarNavHeaderActive={setSubBarNavHeaderActive}
-        subBarNavHeaderActive={subBarNavHeaderActive}
-        setSubBarNavFilterActive={setSubBarNavFilterActive}
-      />
     </nav>
   );
 };

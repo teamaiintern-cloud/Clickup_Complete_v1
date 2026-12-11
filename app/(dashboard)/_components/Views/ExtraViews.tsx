@@ -137,7 +137,9 @@ export default function ExtraViews({ view, tasks, listId }: { view: string; task
         ? String(selected.config.timelineScale)
         : "days";
     const groupBy: GroupBy =
-      selected?.config.timelineGroup === "status" || selected?.config.timelineGroup === "priority"
+      selected?.config.timelineGroup === "status" ||
+      selected?.config.timelineGroup === "priority" ||
+      selected?.config.timelineGroup === "none"
         ? (selected.config.timelineGroup as GroupBy)
         : "assignee";
     return <TimelineView tasks={tasks} scale={scale} groupBy={groupBy} onSaveConfig={saveViewConfig} />;

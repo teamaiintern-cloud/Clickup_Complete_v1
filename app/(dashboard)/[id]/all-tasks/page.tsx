@@ -15,6 +15,7 @@ import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import { useGetWorkspaceById } from "@/hooks/useGetWorkspaceById";
 import { useWorkspaceHierarchy } from "@/hooks/useWorkspaceHierarchy";
 import { createClient } from "@/lib/supabase/client";
+import { listWorkspaceProfiles } from "@/lib/supabase/data";
 
 export default function AllTasksPage() {
   const params = useParams();
@@ -33,17 +34,43 @@ export default function AllTasksPage() {
     queryKey: ["allWorkspaceTasksRollup", workspaceId],
     queryFn: async () => {
       const supabase = createClient();
-      const { data, error } = await supabase
-        .from("tasks")
-        .select(
-          "id, custom_id, list_id, task_name, status, priority, due_date, task_type, lists!tasks_list_id_fkey!inner(id, name, folder_id, space_id, is_personal, spaces!inner(id, name, workspace_id))"
-        )
-        .eq("lists.spaces.workspace_id", workspaceId)
-        .eq("lists.is_personal", false)
-        .is("deleted_at", null)
-        .is("archived_at", null)
-        .order("updated_at", { ascending: false });
+      const [{ data, error }, profiles] = await Promise.all([
+        supabase
+          .from("tasks")
+          .select(
+            "id, custom_id, list_id, task_name, status, priority, start_date, due_date, task_type, lists!tasks_list_id_fkey!inner(id, name, folder_id, space_id, is_personal, spaces!inner(id, name, workspace_id))"
+          )
+          .eq("lists.spaces.workspace_id", workspaceId)
+          .eq("lists.is_personal", false)
+          .is("deleted_at", null)
+          .is("archived_at", null)
+          .order("updated_at", { ascending: false }),
+        listWorkspaceProfiles(workspaceId).catch(() => []),
+      ]);
       if (error) throw new Error(error.message);
+
+      const profileMap = new Map(
+        profiles.map((p) => [
+          p.id,
+          { id: p.id, name: p.signUpFullName || p.signUpEmail || "Member", email: p.signUpEmail },
+        ])
+      );
+      const taskIds = (data ?? []).map((r) => String(r.id));
+      const assigneesMap = new Map<string, Array<{ id: string; name: string; email?: string }>>();
+      if (taskIds.length > 0) {
+        const { data: taRows } = await supabase
+          .from("task_assignees")
+          .select("task_id, user_id")
+          .in("task_id", taskIds);
+        for (const row of taRows ?? []) {
+          const tid = String(row.task_id);
+          const uid = String(row.user_id);
+          const arr = assigneesMap.get(tid) ?? [];
+          const prof = profileMap.get(uid) ?? { id: uid, name: "Member" };
+          if (!arr.some((a) => a.id === uid)) arr.push(prof);
+          assigneesMap.set(tid, arr);
+        }
+      }
 
       return (data ?? []).map((row) => {
         const listObj = Array.isArray(row.lists) ? row.lists[0] : row.lists;
@@ -53,8 +80,9 @@ export default function AllTasksPage() {
               ? listObj.spaces[0]
               : listObj.spaces
             : null;
+        const id = String(row.id);
         return {
-          id: String(row.id),
+          id,
           customId: row.custom_id ? String(row.custom_id) : null,
           listId: String(row.list_id),
           listName: listObj?.name ? String(listObj.name) : "List",
@@ -64,7 +92,9 @@ export default function AllTasksPage() {
           taskName: String(row.task_name),
           status: String(row.status),
           priority: String(row.priority ?? ""),
+          startDate: row.start_date ? String(row.start_date) : null,
           dueDate: row.due_date ? String(row.due_date) : null,
+          assignees: assigneesMap.get(id) ?? [],
           taskType: row.task_type ? String(row.task_type) : "task",
         };
       });
@@ -194,6 +224,7 @@ export default function AllTasksPage() {
           view={view}
           showSwitcher={false}
           defaultListId={hierarchy?.lists[0]?.id}
+          workspaceId={workspaceId}
           onTasksChanged={() =>
             void queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup", workspaceId] })
           }

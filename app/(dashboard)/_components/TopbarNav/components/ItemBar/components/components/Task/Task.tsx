@@ -2,11 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import useSpacesQuery from "@/hooks/useSpacesQuery";
 import { getLists } from "@/app/server-actions/List/getLists";
-import { createNewTask, friendlyErrorMessage } from "@/lib/supabase/data";
+import { createNewTask, friendlyErrorMessage, listWorkspaceProfiles } from "@/lib/supabase/data";
 import { TaskPriority, TaskStatus } from "@/app/(dashboard)/[id]/home/types";
 import type { List, Task as TaskModel } from "@/app/server-actions/types";
 import { useData } from "@/context/DataProvider/DataProvider";
@@ -35,7 +35,20 @@ export default function Task({ onCreated }: QuickCreateTaskProps) {
   const [fullMode, setFullMode] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [selectedAssigneeIds, setSelectedAssigneeIds] = useState<string[]>([]);
   const [estimateMinutes, setEstimateMinutes] = useState("");
+
+  const { data: workspaceMembers = [] } = useQuery({
+    queryKey: ["workspaceProfiles", workspaceId],
+    queryFn: () => listWorkspaceProfiles(workspaceId),
+    enabled: Boolean(workspaceId),
+  });
+
+  const toggleAssignee = (userId: string) => {
+    setSelectedAssigneeIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
   const [durationMinutes, setDurationMinutes] = useState("");
   const [isPrivate, setIsPrivate] = useState(false);
   const [recurrenceRule, setRecurrenceRule] = useState("");
@@ -91,7 +104,13 @@ export default function Task({ onCreated }: QuickCreateTaskProps) {
         details: details.trim(),
         status,
         priority,
-        assignees: [],
+        assignees: workspaceMembers
+          .filter((m) => selectedAssigneeIds.includes(m.id))
+          .map((m) => ({
+            id: m.id,
+            userName: m.signUpFullName || m.signUpEmail || "Member",
+            email: m.signUpEmail || "",
+          })),
         createdAt: { seconds: 0, nanoseconds: 0 },
         lastUpdated: { seconds: 0, nanoseconds: 0 },
         startDate: startDate ? new Date(`${startDate}T09:00:00`) : null,
@@ -114,7 +133,12 @@ export default function Task({ onCreated }: QuickCreateTaskProps) {
       setListId(selectedListId);
       localStorage.setItem("spaceId", selectedSpaceId);
       localStorage.setItem("listId", selectedListId);
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        queryClient.invalidateQueries({ queryKey: ["spaceOverview"] }),
+        queryClient.invalidateQueries({ queryKey: ["folderView"] }),
+        queryClient.invalidateQueries({ queryKey: ["allWorkspaceTasksRollup"] }),
+      ]);
       onCreated?.();
       if (created?.id) {
         router.push(`/${workspaceId}/l/${selectedListId}`);
@@ -228,31 +252,67 @@ export default function Task({ onCreated }: QuickCreateTaskProps) {
         </button>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
+            Start Date
+          </label>
+          <input
+            type="date"
+            aria-label="Start Date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="w-full rounded-lg border border-cu-border bg-cu-surface px-2.5 py-1.5 text-xs text-cu-text focus:border-cu-accent focus:outline-none"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
+            Due Date
+          </label>
+          <input
+            type="date"
+            aria-label="Due Date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            className="w-full rounded-lg border border-cu-border bg-cu-surface px-2.5 py-1.5 text-xs text-cu-text focus:border-cu-accent focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {workspaceMembers.length > 0 && (
+        <div>
+          <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
+            Assignees ({selectedAssigneeIds.length} selected)
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {workspaceMembers.map((member) => {
+              const active = selectedAssigneeIds.includes(member.id);
+              const label = member.signUpFullName || member.signUpEmail || "Member";
+              return (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => toggleAssignee(member.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? "border-cu-accent bg-cu-accent-soft text-cu-accent-text"
+                      : "border-cu-border bg-cu-surface text-cu-text-secondary hover:bg-cu-hover hover:text-cu-text"
+                  }`}
+                >
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-cu-accent text-[9px] font-semibold text-white">
+                    {label.charAt(0).toUpperCase()}
+                  </span>
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {fullMode && (
         <div className="rounded-xl border border-cu-border bg-cu-surface p-3 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
-                Start Date
-              </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-lg border border-cu-border bg-cu-page px-2.5 py-1 text-xs text-cu-text"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
-                Due Date
-              </label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full rounded-lg border border-cu-border bg-cu-page px-2.5 py-1 text-xs text-cu-text"
-              />
-            </div>
             <div>
               <label className="block text-[11px] font-medium text-cu-text-muted mb-1">
                 Time Estimate (minutes)

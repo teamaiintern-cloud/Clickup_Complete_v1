@@ -74,8 +74,12 @@ export const TaskTable = ({
       header: () => <div className="text-left w-36">Assignee</div>,
     },
     {
+      accessorKey: "startDate",
+      header: () => <div className="text-left w-28">Start date</div>,
+    },
+    {
       accessorKey: "dueDate",
-      header: () => <div className="text-left w-24">Due date</div>,
+      header: () => <div className="text-left w-28">Due date</div>,
     },
     {
       accessorKey: "timeEstimate",

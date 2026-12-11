@@ -55,6 +55,25 @@ export default function PublicFormPage() {
     [fields, rules, values]
   );
 
+  if (form.isLoading) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl items-center justify-center bg-cu-page p-6 text-xs text-cu-text-muted">
+        Loading form…
+      </main>
+    );
+  }
+
+  if (!form.data) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center bg-cu-page p-6 text-center text-cu-text">
+        <h1 className="text-base font-semibold">Form unavailable</h1>
+        <p className="mt-1 text-xs text-cu-text-muted">
+          This intake form has been unpublished or does not exist.
+        </p>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 bg-cu-page p-6 text-cu-text">
       <div className="overflow-hidden rounded-xl border border-cu-border bg-cu-surface shadow-cu-2">

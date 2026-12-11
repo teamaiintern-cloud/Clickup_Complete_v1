@@ -1190,12 +1190,14 @@ export async function getListDetailsInWorkspace(
 /* -------------------------------------------------------------------------- */
 
 export async function assignUserToTask(
-  _userId: string,
+  userId: string,
   spaceId: string,
   listId: string,
   taskId: string
 ) {
   const currentUserId = await requireCurrentUserId();
+  const targetUserId = (userId || "").trim() || currentUserId;
+  if (!taskId) throw new Error("A task is required to assign a user.");
   if (spaceId) {
     const actual = await workspaceIdForSpace(spaceId);
     if (!actual) throw new Error("The selected space is not accessible.");
@@ -1205,22 +1207,60 @@ export async function assignUserToTask(
   const supabase = createClient();
   const { data, error } = await supabase
     .from("task_assignees")
-    .upsert({ task_id: taskId, user_id: currentUserId }, { onConflict: "task_id,user_id" })
+    .insert({ task_id: taskId, user_id: targetUserId })
     .select("task_id, user_id")
-    .single();
-  assertOk(error, "Could not assign the user to the task.");
-  return data as AnyRow;
+    .maybeSingle();
+  // Ignore unique violation if already assigned
+  if (error && error.code !== "23505") {
+    assertOk(error, "Could not assign the user to the task.");
+  }
+  return (data ?? { task_id: taskId, user_id: targetUserId }) as AnyRow;
 }
 
-export async function unassignCurrentUserFromTask(_userId: string, taskId: string) {
+export async function unassignCurrentUserFromTask(userId: string, taskId: string) {
   const currentUserId = await requireCurrentUserId();
+  const targetUserId = (userId || "").trim() || currentUserId;
+  if (!taskId) throw new Error("A task is required to unassign a user.");
   const supabase = createClient();
   const { error } = await supabase
     .from("task_assignees")
     .delete()
     .eq("task_id", taskId)
-    .eq("user_id", currentUserId);
+    .eq("user_id", targetUserId);
   assertOk(error, "Could not unassign the user from the task.");
+}
+
+export async function setTaskAssignees(taskId: string, userIds: string[]) {
+  await requireCurrentUserId();
+  if (!taskId) throw new Error("A task is required to update assignees.");
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id))));
+  const supabase = createClient();
+  const { error: deleteError } = await supabase
+    .from("task_assignees")
+    .delete()
+    .eq("task_id", taskId);
+  assertOk(deleteError, "Could not update task assignees.");
+  if (uniqueIds.length > 0) {
+    const { error: insertError } = await supabase
+      .from("task_assignees")
+      .insert(uniqueIds.map((uid) => ({ task_id: taskId, user_id: uid })));
+    assertOk(insertError, "Could not update task assignees.");
+  }
+}
+
+export async function updateTaskDates(
+  taskId: string,
+  dates: { startDate?: string | null; dueDate?: string | null }
+) {
+  await requireCurrentUserId();
+  if (!taskId) throw new Error("A task is required to update dates.");
+  const patch: Record<string, unknown> = {};
+  if (dates.startDate !== undefined) patch.start_date = dates.startDate;
+  if (dates.dueDate !== undefined) patch.due_date = dates.dueDate;
+  if (Object.keys(patch).length === 0) return;
+  const supabase = createClient();
+  const { error } = await supabase.from("tasks").update(patch).eq("id", taskId);
+  assertOk(error, "Could not update task dates.");
 }
 
 export async function getTaskAssigneeAssociations(userId?: string) {

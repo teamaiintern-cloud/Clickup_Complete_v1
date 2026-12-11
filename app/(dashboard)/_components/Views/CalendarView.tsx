@@ -109,7 +109,8 @@ export default function CalendarView({ tasks }: { tasks: Task[] }) {
   const unscheduled = tasks.filter((task) => !dueDayKey(taskDue(task)));
   const overdue = tasks.filter((task) => {
     const day = dueDayKey(taskDue(task));
-    return Boolean(day && day < new Date().toISOString().slice(0, 10) && task.status !== "Completed");
+    const s = (task.status || "").toLowerCase();
+    return Boolean(day && day < new Date().toISOString().slice(0, 10) && s !== "completed" && s !== "done" && s !== "closed");
   });
 
   const stepAnchor = (direction: -1 | 1) => {

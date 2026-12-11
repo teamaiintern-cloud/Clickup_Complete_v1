@@ -25,6 +25,7 @@ import {
   GitBranch,
   GripVertical,
   Palette,
+  Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -32,10 +33,13 @@ import useGetCurrentWorkspace from "@/hooks/useGetCurrentWorkspace";
 import { useWorkspaceHierarchy } from "@/hooks/useWorkspaceHierarchy";
 import {
   createForm,
+  deleteForm,
   listForms,
+  updateForm,
   type FormConditionRule,
   type FormFieldDef,
   type FormFieldType,
+  type FormRecord,
 } from "@/lib/supabase/suite";
 import { createClient } from "@/lib/supabase/client";
 import { EmptyCreate, HubFrame, PrimaryButton, fieldClass } from "../../_components/Suite/HubFrame";
@@ -168,8 +172,39 @@ export default function FormsPage() {
     { id: crypto.randomUUID(), label: "Request", type: "text", required: true },
   ]);
   const [rules, setRules] = useState<FormConditionRule[]>([]);
+  const [editingFormId, setEditingFormId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState("");
+
+  const resetBuilder = () => {
+    setEditingFormId(null);
+    setTitle("");
+    setDescription("");
+    setDefaultPriority("");
+    setAccentColor("#5F55EE");
+    setSubmitLabel("Submit");
+    setSuccessMessage("Task created.");
+    setFields([{ id: crypto.randomUUID(), label: "Request", type: "text", required: true }]);
+    setRules([]);
+  };
+
+  const loadFormIntoBuilder = (form: FormRecord) => {
+    setEditingFormId(form.id);
+    setTitle(form.title);
+    setDescription(form.description);
+    setListId(form.listId);
+    setDefaultPriority(form.defaultPriority);
+    setAccentColor(form.branding.accentColor || "#5F55EE");
+    setSubmitLabel(form.branding.submitLabel || "Submit");
+    setSuccessMessage(form.branding.successMessage || "Task created.");
+    setFields(
+      form.fields.length > 0
+        ? form.fields
+        : [{ id: crypto.randomUUID(), label: "Request", type: "text", required: true }]
+    );
+    setRules(form.rules);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
@@ -262,8 +297,7 @@ export default function FormsPage() {
         onSubmit={(event) => {
           event.preventDefault();
           setError("");
-          void createForm({
-            workspaceId,
+          const payload = {
             listId,
             title,
             description,
@@ -278,15 +312,18 @@ export default function FormsPage() {
               label: f.label.trim() || "Field",
             })),
             rules,
-          })
+          };
+          const req = editingFormId
+            ? updateForm(editingFormId, payload)
+            : createForm({ workspaceId, ...payload });
+          void req
             .then(() => {
-              setTitle("");
-              setDescription("");
-              setFields([{ id: crypto.randomUUID(), label: "Request", type: "text", required: true }]);
-              setRules([]);
+              resetBuilder();
               return queryClient.invalidateQueries({ queryKey: ["forms", workspaceId] });
             })
-            .catch((caught) => setError(caught instanceof Error ? caught.message : "Could not create the form."));
+            .catch((caught) =>
+              setError(caught instanceof Error ? caught.message : "Could not save the form.")
+            );
         }}
       >
         <div className="grid gap-2 md:grid-cols-3">
@@ -507,7 +544,18 @@ export default function FormsPage() {
             placeholder="Confirmation message"
             aria-label="Success message"
           />
-          <PrimaryButton type="submit">Publish form</PrimaryButton>
+          {editingFormId ? (
+            <button
+              type="button"
+              onClick={resetBuilder}
+              className="h-8 rounded-md border border-cu-border px-3 text-xs text-cu-text-secondary hover:bg-cu-hover"
+            >
+              Cancel edit
+            </button>
+          ) : null}
+          <PrimaryButton type="submit">
+            {editingFormId ? "Save form" : "Publish form"}
+          </PrimaryButton>
         </div>
       </form>
 
@@ -542,8 +590,12 @@ export default function FormsPage() {
                 <span>{form.fields.length} fields</span>
                 <span>·</span>
                 <span>{form.rules.length} rules</span>
+                <span>·</span>
+                <span className={form.published ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+                  {form.published ? "Published" : "Unpublished"}
+                </span>
               </div>
-              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-cu-border pt-2">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-cu-border pt-2">
                 <a
                   className="inline-flex items-center gap-1 truncate text-xs font-medium text-cu-accent-text hover:underline"
                   href={`/f/${form.publicToken}`}
@@ -551,19 +603,54 @@ export default function FormsPage() {
                   /f/{form.publicToken}
                   <ExternalLink className="h-3 w-3 shrink-0" />
                 </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const full = `${window.location.origin}/f/${form.publicToken}`;
-                    void navigator.clipboard?.writeText(full);
-                    setCopiedId(form.id);
-                    setTimeout(() => setCopiedId(""), 1500);
-                  }}
-                  className="inline-flex h-6 items-center gap-1 rounded border border-cu-border bg-cu-page px-2 text-[11px] text-cu-text-secondary hover:bg-cu-hover"
-                >
-                  <Copy className="h-3 w-3" />
-                  {copiedId === form.id ? "Copied" : "Copy link"}
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => loadFormIntoBuilder(form)}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-cu-border bg-cu-page px-2 text-[11px] text-cu-text-secondary hover:bg-cu-hover"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateForm(form.id, { published: !form.published })
+                        .then(() => queryClient.invalidateQueries({ queryKey: ["forms", workspaceId] }))
+                        .catch((c) => setError(c instanceof Error ? c.message : "Could not toggle form."))
+                    }
+                    className="inline-flex h-6 items-center gap-1 rounded border border-cu-border bg-cu-page px-2 text-[11px] text-cu-text-secondary hover:bg-cu-hover"
+                  >
+                    {form.published ? "Unpublish" : "Publish"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const full = `${window.location.origin}/f/${form.publicToken}`;
+                      void navigator.clipboard?.writeText(full);
+                      setCopiedId(form.id);
+                      setTimeout(() => setCopiedId(""), 1500);
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded border border-cu-border bg-cu-page px-2 text-[11px] text-cu-text-secondary hover:bg-cu-hover"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {copiedId === form.id ? "Copied" : "Copy link"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${form.title}`}
+                    onClick={() =>
+                      void deleteForm(form.id)
+                        .then(() => {
+                          if (editingFormId === form.id) resetBuilder();
+                          return queryClient.invalidateQueries({ queryKey: ["forms", workspaceId] });
+                        })
+                        .catch((c) => setError(c instanceof Error ? c.message : "Could not delete form."))
+                    }
+                    className="inline-flex h-6 w-6 items-center justify-center rounded border border-cu-border bg-cu-page text-cu-text-muted hover:text-red-500"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             </li>
           ))}

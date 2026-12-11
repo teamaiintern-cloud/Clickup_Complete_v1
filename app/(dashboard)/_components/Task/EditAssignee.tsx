@@ -1,44 +1,56 @@
+"use client";
+
 import { Dispatch, SetStateAction, useRef, useState } from "react";
 import { Input } from "@/components/Input";
 import { Icons } from "@/icons/icons";
 import { UsersList } from "@/app/(dashboard)/[id]/l/[projectId]/components/UsersList";
 import { TaskRowEditableCell } from "./TaskTableRow";
 import { useOnClickOutside } from "@/hooks/useOnClickOutside";
+import { Task } from "@/app/server-actions/types";
 
 type EditAssigneeProps = {
   setTaskRowEditableCell?: Dispatch<SetStateAction<TaskRowEditableCell>>;
   setOpenUserList?: Dispatch<SetStateAction<boolean>>;
+  task?: Task;
 };
 
 export const EditAssignee = ({
   setTaskRowEditableCell,
   setOpenUserList,
+  task,
 }: EditAssigneeProps) => {
   const [filterUser, setUserFilter] = useState("");
-  const assigneeRef = useRef(null);
+  const assigneeRef = useRef<HTMLDivElement | null>(null);
 
   useOnClickOutside(assigneeRef, () => {
     if (setTaskRowEditableCell) setTaskRowEditableCell("");
     else if (setOpenUserList) setOpenUserList(false);
     setUserFilter("");
   });
+
   return (
-    <div className="pointer-events-auto z-10">
+    <div
+      className="pointer-events-auto z-40"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <div
-        className="bg-white rounded w-[280px] shadow-customPopupTableShadow divide-y"
+        className="w-[280px] divide-y divide-cu-border rounded-lg border border-cu-border bg-cu-elevated text-cu-text shadow-cu-4"
         ref={assigneeRef}
       >
-        <Input
-          id="search-user"
-          value={filterUser}
-          onChange={(e) => setUserFilter(e.target.value)}
-          placeholder="Search or enter email..."
-          className="text-gray-800 border-none placeholder:text-gray-800"
-          type="text"
-        >
-          <Icons.SearchIcon size={13} className="text-gray-700 ml-1" />
-        </Input>
-        <UsersList filterUser={filterUser} />
+        <div className="p-1.5">
+          <Input
+            id="search-user"
+            value={filterUser}
+            onChange={(e) => setUserFilter(e.target.value)}
+            placeholder="Search workspace member..."
+            className="border-none bg-transparent text-xs text-cu-text placeholder:text-cu-text-muted"
+            type="text"
+          >
+            <Icons.SearchIcon size={13} className="ml-1 text-cu-text-muted" />
+          </Input>
+        </div>
+        <UsersList filterUser={filterUser} task={task} />
       </div>
     </div>
   );

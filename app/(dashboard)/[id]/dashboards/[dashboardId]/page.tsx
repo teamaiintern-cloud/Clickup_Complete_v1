@@ -209,7 +209,18 @@ export default function DashboardDetailPage() {
         priority: t.priority,
         listId: t.listId,
         listName: t.listName,
-        dueDate: t.dueDate,
+        spaceName: t.spaceName,
+        startDate: t.startDate || undefined,
+        dueDate: t.dueDate || undefined,
+        createdAt: t.createdAt || undefined,
+        updatedAt: t.updatedAt || undefined,
+        createdBy: t.creatorId || undefined,
+        assigneeIds: t.assigneeIds ?? [],
+        tags: t.tagNames ?? [],
+        timeEstimateMinutes: t.timeEstimateMinutes ?? 0,
+        isRecurring: Boolean(t.recurrenceRule),
+        isArchived: Boolean(t.archivedAt),
+        isMilestone: t.taskType === "milestone",
         taskType: t.taskType,
       })),
     [tasks.data]
@@ -235,6 +246,16 @@ export default function DashboardDetailPage() {
       }
       if (drilldown.segmentType === "priority" && drilldown.segmentValue) {
         return (t.priority || "none") === drilldown.segmentValue;
+      }
+      if (drilldown.segmentType === "assignee" && drilldown.segmentValue) {
+        const val = drilldown.segmentValue;
+        const matchedProfile = (profiles.data ?? []).find(
+          (p) => p.id === val || p.signUpFullName === val || p.signUpEmail === val
+        );
+        if (matchedProfile) {
+          return (t.assigneeIds ?? []).includes(matchedProfile.id);
+        }
+        return (t.assigneeIds ?? []).includes(val);
       }
       return true;
     });

@@ -677,7 +677,8 @@ export default function CustomFieldsSection({
                   .filter(
                     (row) =>
                       row.fieldId === String(field.config.sourceFieldId) &&
-                      (relatedIds.length === 0 || relatedIds.includes(row.taskId))
+                      relatedIds.length > 0 &&
+                      relatedIds.includes(row.taskId)
                   )
                   .map((row) => row.value)
               : [];
