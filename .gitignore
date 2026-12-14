@@ -1,17 +1,26 @@
 # Secrets
 .env
+.env.local
 .env.*
 !.env.example
 
 # Dependencies
 node_modules/
 
-# Next.js & build caches
+# Next.js, Netlify & build caches
 .next/
+.netlify/
+.swc/
 out/
 .turbo/
 .cache/
 *.tsbuildinfo
+
+# Python cache & virtual environments (NEVER commit a venv!)
+__pycache__/
+*.pyc
+.venv/
+venv/
 
 # Logs
 *.log
@@ -19,7 +28,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Test & coverage artifacts
+# Test, visual baseline & coverage artifacts
+.tmp-*/
+.tmp-visual-baseline/
+.tmp-upgrade-verify/
 test-results/
 playwright-report/
 coverage/

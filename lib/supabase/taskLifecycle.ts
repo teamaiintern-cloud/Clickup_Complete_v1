@@ -22,8 +22,8 @@ import type {
   Tag,
   Task,
   User,
-} from "@/app/server-actions/types";
-import { TaskPriority, TaskStatus } from "@/app/(dashboard)/[id]/home/types";
+} from "@/types/domain";
+import { TaskPriority, TaskStatus } from "@/types/home";
 
 type AnyRow = Record<string, unknown>;
 
@@ -521,6 +521,14 @@ export function computeTimeEstimateRollup(
 /* Tasks in Multiple Lists (TIML), Duplicate, Move, Copy, Merge, Archive      */
 /* -------------------------------------------------------------------------- */
 
+export type LinkedListSummary = {
+  id: string;
+  name: string;
+  spaceName: string;
+  isPersonal: boolean;
+  isPrimary: boolean;
+};
+
 export async function getTaskLinkedListIds(taskId: string): Promise<string[]> {
   if (!taskId) return [];
   const supabase = createClient();
@@ -531,6 +539,30 @@ export async function getTaskLinkedListIds(taskId: string): Promise<string[]> {
     .order("is_primary", { ascending: false });
   assertOk(error, "Could not load task lists.");
   return rows<AnyRow>(data).map((r) => String(r.list_id));
+}
+
+export async function getTaskLinkedLists(taskId: string): Promise<LinkedListSummary[]> {
+  if (!taskId) return [];
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("task_lists")
+    .select("list_id, is_primary, lists(id, name, is_personal, spaces(name))")
+    .eq("task_id", taskId)
+    .order("is_primary", { ascending: false });
+  assertOk(error, "Could not load task lists.");
+  return rows<AnyRow>(data).map((r) => {
+    const listRow = (r.lists && typeof r.lists === "object" ? r.lists : null) as AnyRow | null;
+    const spaceRow = (listRow?.spaces && typeof listRow.spaces === "object" ? listRow.spaces : null) as AnyRow | null;
+    const isPersonal = Boolean(listRow?.is_personal);
+    const rawName = String(listRow?.name ?? "").trim();
+    return {
+      id: String(r.list_id),
+      name: rawName || (isPersonal ? "Personal List" : "Workspace List"),
+      spaceName: String(spaceRow?.name ?? "").trim(),
+      isPersonal,
+      isPrimary: Boolean(r.is_primary),
+    };
+  });
 }
 
 export async function linkTaskToList(taskId: string, targetListId: string) {

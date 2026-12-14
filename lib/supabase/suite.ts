@@ -644,11 +644,23 @@ export async function signedChatFile(path: string) {
   return data?.signedUrl ?? "";
 }
 
+export type MeetingInvitee = {
+  meetingId: string;
+  userId: string;
+  rsvpStatus: "pending" | "going" | "maybe" | "declined";
+};
+
 export type MeetingRecord = {
   id: string;
   title: string;
   channelId: string | null;
+  createdBy: string | null;
   startsAt: string;
+  durationMinutes: number;
+  agenda: string;
+  notes: string;
+  spaceId: string | null;
+  listId: string | null;
   status: "scheduled" | "live" | "ended";
   hostId: string | null;
   participants: string[];
@@ -656,6 +668,7 @@ export type MeetingRecord = {
   transcript: string;
   aiSummary: string;
   roomCode: string;
+  invitees: MeetingInvitee[];
 };
 
 export async function listMeetings(workspaceId: string): Promise<MeetingRecord[]> {
@@ -666,11 +679,37 @@ export async function listMeetings(workspaceId: string): Promise<MeetingRecord[]
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: false });
   assertOk(error, "Could not load meetings.");
+  const meetingIds = (data ?? []).map((row) => String(row.id));
+  const inviteesByMeeting = new Map<string, MeetingInvitee[]>();
+  if (meetingIds.length > 0) {
+    const { data: invRows } = await supabase
+      .from("meeting_invitees")
+      .select("meeting_id, user_id, rsvp_status")
+      .in("meeting_id", meetingIds);
+    for (const inv of invRows ?? []) {
+      const mid = String(inv.meeting_id);
+      const list = inviteesByMeeting.get(mid) ?? [];
+      const rsvp = String(inv.rsvp_status ?? "pending");
+      list.push({
+        meetingId: mid,
+        userId: String(inv.user_id),
+        rsvpStatus:
+          rsvp === "going" || rsvp === "maybe" || rsvp === "declined" ? rsvp : "pending",
+      });
+      inviteesByMeeting.set(mid, list);
+    }
+  }
   return (data ?? []).map((row) => ({
     id: String(row.id),
     title: String(row.title),
     channelId: row.channel_id ? String(row.channel_id) : null,
+    createdBy: row.created_by ? String(row.created_by) : null,
     startsAt: row.starts_at ? String(row.starts_at) : "",
+    durationMinutes: typeof row.duration_minutes === "number" ? row.duration_minutes : 30,
+    agenda: String(row.agenda ?? ""),
+    notes: String(row.notes ?? ""),
+    spaceId: row.space_id ? String(row.space_id) : null,
+    listId: row.list_id ? String(row.list_id) : null,
     status: (row.status === "live" || row.status === "ended" ? row.status : "scheduled") as MeetingRecord["status"],
     hostId: row.host_id ? String(row.host_id) : null,
     participants: Array.isArray(row.participants) ? row.participants.map(String) : [],
@@ -678,12 +717,20 @@ export async function listMeetings(workspaceId: string): Promise<MeetingRecord[]
     transcript: String(row.transcript ?? ""),
     aiSummary: String(row.ai_summary ?? ""),
     roomCode: String(row.room_code ?? ""),
+    invitees: inviteesByMeeting.get(String(row.id)) ?? [],
   }));
 }
 
 export async function updateMeeting(
   meetingId: string,
   patch: Partial<{
+    title: string;
+    startsAt: string;
+    durationMinutes: number;
+    agenda: string;
+    notes: string;
+    spaceId: string | null;
+    listId: string | null;
     status: "scheduled" | "live" | "ended";
     participants: string[];
     recordingPath: string | null;
@@ -693,6 +740,13 @@ export async function updateMeeting(
 ) {
   const supabase = createClient();
   const db: Row = {};
+  if (patch.title !== undefined) db.title = patch.title;
+  if (patch.startsAt !== undefined) db.starts_at = patch.startsAt;
+  if (patch.durationMinutes !== undefined) db.duration_minutes = patch.durationMinutes;
+  if (patch.agenda !== undefined) db.agenda = patch.agenda;
+  if (patch.notes !== undefined) db.notes = patch.notes;
+  if (patch.spaceId !== undefined) db.space_id = patch.spaceId;
+  if (patch.listId !== undefined) db.list_id = patch.listId;
   if (patch.status !== undefined) db.status = patch.status;
   if (patch.participants !== undefined) db.participants = patch.participants;
   if (patch.recordingPath !== undefined) db.recording_path = patch.recordingPath;
@@ -700,6 +754,71 @@ export async function updateMeeting(
   if (patch.aiSummary !== undefined) db.ai_summary = patch.aiSummary;
   const { error } = await supabase.from("meetings").update(db).eq("id", meetingId);
   assertOk(error, "Could not update the SyncUp.");
+}
+
+export async function updateMeetingRsvp(
+  meetingId: string,
+  rsvpStatus: "pending" | "going" | "maybe" | "declined"
+) {
+  const userId = await requireCurrentUserId();
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("meeting_invitees")
+    .upsert(
+      {
+        meeting_id: meetingId,
+        user_id: userId,
+        rsvp_status: rsvpStatus,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "meeting_id,user_id" }
+    );
+  assertOk(error, "Could not update RSVP.");
+}
+
+export async function inviteMeetingMembers(
+  meetingId: string,
+  workspaceId: string,
+  userIds: string[],
+  meetingTitle: string
+) {
+  const currentUserId = await requireCurrentUserId();
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("meeting_invitees")
+    .upsert(
+      uniqueIds.map((uid) => ({
+        meeting_id: meetingId,
+        user_id: uid,
+        rsvp_status: uid === currentUserId ? "going" : "pending",
+      })),
+      { onConflict: "meeting_id,user_id", ignoreDuplicates: true }
+    );
+  assertOk(error, "Could not invite meeting participants.");
+
+  await Promise.all(
+    uniqueIds
+      .filter((uid) => uid !== currentUserId)
+      .map((uid) =>
+        supabase.rpc("notify_workspace_member", {
+          p_workspace_id: workspaceId,
+          p_recipient_id: uid,
+          p_kind: "meeting_invite",
+          p_title: `Meeting invite: ${meetingTitle}`,
+          p_body: "You have been invited to a workspace meeting and SyncUp.",
+          p_href: `/${workspaceId}/syncup/${meetingId}`,
+          p_metadata: { meeting_id: meetingId },
+        })
+      )
+  );
+}
+
+export async function deleteMeeting(meetingId: string) {
+  const supabase = createClient();
+  const { error } = await supabase.from("meetings").delete().eq("id", meetingId);
+  assertOk(error, "Could not delete the meeting.");
 }
 
 export type PlannerTimeblock = {
@@ -803,11 +922,23 @@ export async function deletePlannerTimeblock(id: string) {
   assertOk(error, "Could not delete timeblock.");
 }
 
-export async function createMeeting(workspaceId: string, title: string) {
+export async function createMeeting(
+  workspaceId: string,
+  title: string,
+  options?: {
+    startsAt?: string;
+    durationMinutes?: number;
+    agenda?: string;
+    spaceId?: string | null;
+    listId?: string | null;
+    inviteeIds?: string[];
+  }
+) {
   const userId = await requireCurrentUserId();
+  const cleanTitle = title.trim() || "Meeting";
   const channel = await createChannel({
     workspaceId,
-    name: title.trim() || "Meeting",
+    name: cleanTitle,
     kind: "public",
     topic: "Meeting chat",
   });
@@ -818,13 +949,23 @@ export async function createMeeting(workspaceId: string, title: string) {
       workspace_id: workspaceId,
       channel_id: channel.id,
       created_by: userId,
-      title: title.trim() || "Meeting",
-      starts_at: new Date().toISOString(),
+      host_id: userId,
+      title: cleanTitle,
+      starts_at: options?.startsAt || new Date().toISOString(),
+      duration_minutes: options?.durationMinutes ?? 30,
+      agenda: options?.agenda ?? "",
+      space_id: options?.spaceId ?? null,
+      list_id: options?.listId ?? null,
     })
     .select("id")
     .single();
   assertOk(error, "Could not create the meeting.");
-  return { id: String(data?.id), channelId: channel.id };
+  const meetingId = String(data?.id);
+  const allInvitees = Array.from(new Set([userId, ...(options?.inviteeIds ?? [])]));
+  if (meetingId && allInvitees.length > 0) {
+    await inviteMeetingMembers(meetingId, workspaceId, allInvitees, cleanTitle);
+  }
+  return { id: meetingId, channelId: channel.id };
 }
 
 export async function getRunningTimer() {
@@ -1557,39 +1698,259 @@ export async function setAutomationEnabled(id: string, enabled: boolean) {
   assertOk(error, "Could not update the automation.");
 }
 
-export async function listTaskTemplates(workspaceId: string) {
+export interface TaskTemplateRecord {
+  id: string;
+  workspaceId: string;
+  createdBy: string;
+  name: string;
+  description: string;
+  category: string;
+  icon: string;
+  accentColor: string;
+  isWorkspaceShared: boolean;
+  payload: Row;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function listTaskTemplates(workspaceId: string): Promise<TaskTemplateRecord[]> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("task_templates")
-    .select("*")
+    .select("id, workspace_id, created_by, name, description, category, icon, accent_color, is_workspace_shared, payload, created_at, updated_at")
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: false });
   assertOk(error, "Could not load task templates.");
   return (data ?? []).map((row) => ({
     id: String(row.id),
+    workspaceId: String(row.workspace_id ?? workspaceId),
+    createdBy: String(row.created_by ?? ""),
     name: String(row.name),
+    description: String(row.description ?? ""),
+    category: String(row.category ?? "Custom"),
+    icon: String(row.icon ?? "clipboard"),
+    accentColor: String(row.accent_color ?? "#7b68ee"),
+    isWorkspaceShared: row.is_workspace_shared !== false,
     payload: (row.payload ?? {}) as Row,
+    createdAt: String(row.created_at ?? ""),
+    updatedAt: String(row.updated_at ?? row.created_at ?? ""),
   }));
 }
 
-export async function saveTaskTemplate(workspaceId: string, name: string, payload: Row) {
+export async function saveTaskTemplate(
+  workspaceId: string,
+  name: string,
+  payload: Row,
+  meta?: {
+    description?: string;
+    category?: string;
+    icon?: string;
+    accentColor?: string;
+    isWorkspaceShared?: boolean;
+  }
+) {
   const userId = await requireCurrentUserId();
   const supabase = createClient();
-  const { error } = await supabase.from("task_templates").insert({
-    workspace_id: workspaceId,
-    created_by: userId,
-    name: name.trim() || "Task template",
-    payload,
-  });
+  const { data, error } = await supabase
+    .from("task_templates")
+    .insert({
+      workspace_id: workspaceId,
+      created_by: userId,
+      name: name.trim() || "Task template",
+      description: String(meta?.description ?? "").slice(0, 500),
+      category: String(meta?.category ?? "Custom").slice(0, 80),
+      icon: String(meta?.icon ?? "clipboard").slice(0, 40),
+      accent_color: String(meta?.accentColor ?? "#7b68ee").slice(0, 20),
+      is_workspace_shared: meta?.isWorkspaceShared ?? true,
+      payload,
+    })
+    .select("id, name")
+    .single();
   assertOk(error, "Could not save the task template.");
+  return data;
 }
 
-export async function applyTaskTemplate(workspaceId: string, payload: Row) {
-  return createQuickTask(
-    workspaceId,
-    String(payload.task_name ?? payload.name ?? "From template"),
-    String(payload.details ?? "")
-  );
+export async function updateTaskTemplate(
+  templateId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    category?: string;
+    icon?: string;
+    accentColor?: string;
+    isWorkspaceShared?: boolean;
+    payload?: Row;
+  }
+) {
+  const supabase = createClient();
+  const updateObj: Row = { updated_at: new Date().toISOString() };
+  if (patch.name !== undefined) updateObj.name = patch.name.trim() || "Task template";
+  if (patch.description !== undefined) updateObj.description = patch.description.slice(0, 500);
+  if (patch.category !== undefined) updateObj.category = patch.category.slice(0, 80);
+  if (patch.icon !== undefined) updateObj.icon = patch.icon.slice(0, 40);
+  if (patch.accentColor !== undefined) updateObj.accent_color = patch.accentColor.slice(0, 20);
+  if (patch.isWorkspaceShared !== undefined) updateObj.is_workspace_shared = patch.isWorkspaceShared;
+  if (patch.payload !== undefined) updateObj.payload = patch.payload;
+  const { error } = await supabase.from("task_templates").update(updateObj).eq("id", templateId);
+  assertOk(error, "Could not update the task template.");
+}
+
+export async function deleteTaskTemplate(templateId: string) {
+  const supabase = createClient();
+  const { error } = await supabase.from("task_templates").delete().eq("id", templateId);
+  assertOk(error, "Could not delete the task template.");
+}
+
+export async function applyTaskTemplate(
+  workspaceId: string,
+  payload: Row,
+  overrides?: {
+    listId?: string;
+    taskName?: string;
+    dueDate?: string | null;
+    assigneeIds?: string[];
+  }
+) {
+  const userId = await requireCurrentUserId();
+  const supabase = createClient();
+
+  // Resolve target list (prefer explicit listId; else first non-personal workspace list)
+  let targetListId = overrides?.listId || "";
+  if (!targetListId) {
+    const { data: spaces } = await supabase
+      .from("spaces")
+      .select("id")
+      .eq("workspace_id", workspaceId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true })
+      .limit(10);
+    const spaceIds = (spaces ?? []).map((s) => String(s.id));
+    if (spaceIds.length > 0) {
+      const { data: listRows } = await supabase
+        .from("lists")
+        .select("id, is_personal")
+        .in("space_id", spaceIds)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: true })
+        .limit(20);
+      const primary = (listRows ?? []).find((l) => !l.is_personal) ?? (listRows ?? [])[0];
+      if (primary) targetListId = String(primary.id);
+    }
+  }
+  if (!targetListId) {
+    const fallbackName = String(
+      overrides?.taskName ?? payload.taskName ?? payload.task_name ?? payload.name ?? "From template"
+    );
+    const quick = await createQuickTask(workspaceId, fallbackName, String(payload.details ?? ""));
+    return { id: quick.id, listId: quick.listId, name: fallbackName };
+  }
+
+  const taskName = String(
+    overrides?.taskName ?? payload.taskName ?? payload.task_name ?? payload.name ?? "From template"
+  ).trim().slice(0, 200);
+  const details = String(payload.details ?? "").slice(0, 4000);
+  const statusRaw = String(payload.status ?? "todo").toLowerCase();
+  const status = statusRaw === "in_progress" || statusRaw === "completed" ? statusRaw : "todo";
+  const prioRaw = String(payload.priority ?? "normal").toLowerCase();
+  const priority = prioRaw === "urgent" || prioRaw === "high" || prioRaw === "normal" || prioRaw === "low" ? prioRaw : "normal";
+  const rawEst = Number(payload.timeEstimateMinutes ?? payload.time_estimate_minutes ?? 0);
+  const timeEstimateMinutes = Number.isFinite(rawEst) && rawEst > 0 ? Math.round(rawEst) : null;
+
+  const { data: inserted, error: insertError } = await supabase
+    .from("tasks")
+    .insert({
+      list_id: targetListId,
+      creator_id: userId,
+      task_name: taskName,
+      details,
+      status,
+      priority,
+      due_date: overrides?.dueDate || null,
+      time_estimate_minutes: timeEstimateMinutes,
+    })
+    .select("id, list_id, task_name")
+    .single();
+  assertOk(insertError, "Could not create task from template.");
+  const taskId = String(inserted!.id);
+
+  // Attach assignees if specified
+  const assignees = overrides?.assigneeIds ?? [];
+  if (assignees.length > 0) {
+    await supabase.from("task_assignees").insert(
+      assignees.map((uid) => ({ task_id: taskId, user_id: uid }))
+    );
+  }
+
+  // Create subtasks from template
+  const subtasks = Array.isArray(payload.subtasks)
+    ? payload.subtasks.map((s) => String(s).trim()).filter(Boolean)
+    : [];
+  if (subtasks.length > 0) {
+    await supabase.from("subtasks").insert(
+      subtasks.map((title, idx) => ({
+        task_id: taskId,
+        name: title.slice(0, 200),
+        status: "todo",
+        position: idx,
+      }))
+    );
+  }
+
+  // Create checklist & checklist items from template
+  const checklistItems = Array.isArray(payload.checklistItems)
+    ? payload.checklistItems.map((c) => String(c).trim()).filter(Boolean)
+    : [];
+  if (checklistItems.length > 0) {
+    const checklistTitle = String(payload.checklistName ?? "Template Checklist").trim().slice(0, 140) || "Checklist";
+    const { data: clRow } = await supabase
+      .from("checklists")
+      .insert({ task_id: taskId, name: checklistTitle, position: 0 })
+      .select("id")
+      .single();
+    if (clRow?.id) {
+      await supabase.from("checklist_items").insert(
+        checklistItems.map((text, idx) => ({
+          checklist_id: clRow.id,
+          content: text.slice(0, 240),
+          is_resolved: false,
+          position: idx,
+        }))
+      );
+    }
+  }
+
+  // Ensure tags exist in workspace and link them to the new task
+  const tagNames = Array.isArray(payload.tags)
+    ? payload.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 6)
+    : [];
+  if (tagNames.length > 0) {
+    const { data: existingTags } = await supabase
+      .from("tags")
+      .select("id, name")
+      .eq("workspace_id", workspaceId);
+    const byLower = new Map<string, string>(
+      (existingTags ?? []).map((t) => [String(t.name).toLowerCase(), String(t.id)])
+    );
+    for (const tagName of tagNames) {
+      let tagId = byLower.get(tagName.toLowerCase());
+      if (!tagId) {
+        const { data: createdTag } = await supabase
+          .from("tags")
+          .insert({ workspace_id: workspaceId, name: tagName.slice(0, 40), color: "#7b68ee" })
+          .select("id")
+          .single();
+        if (createdTag?.id) tagId = String(createdTag.id);
+      }
+      if (tagId) {
+        await supabase.from("task_tags").upsert(
+          { task_id: taskId, tag_id: tagId },
+          { onConflict: "task_id,tag_id" }
+        );
+      }
+    }
+  }
+
+  return { id: taskId, listId: targetListId, name: taskName };
 }
 
 export async function listListTemplates(workspaceId: string) {

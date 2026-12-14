@@ -12,6 +12,7 @@ export interface SidebarRowProps {
   trailing?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  testId?: string;
 }
 
 export function SidebarRow({
@@ -23,6 +24,7 @@ export function SidebarRow({
   trailing,
   children,
   className = "",
+  testId,
 }: SidebarRowProps) {
   const baseClass = `group flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-[13px] transition-colors duration-100 select-none ${
     active
@@ -53,14 +55,14 @@ export function SidebarRow({
 
   if (href) {
     return (
-      <Link href={href} onClick={onClick} className={baseClass}>
+      <Link href={href} onClick={onClick} data-testid={testId} className={baseClass}>
         {content}
       </Link>
     );
   }
 
   return (
-    <button type="button" onClick={onClick} className={baseClass}>
+    <button type="button" onClick={onClick} data-testid={testId} className={baseClass}>
       {content}
     </button>
   );

@@ -35,7 +35,7 @@ function resolveMarketingFile(slugParts: string[] | undefined): string | null {
 }
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   context: { params: Promise<{ slug?: string[] }> }
 ) {
   const { slug } = await context.params;
@@ -48,27 +48,13 @@ export async function GET(
     });
   }
 
-  const gzBuffer = fs.readFileSync(gzFile);
-  const acceptEncoding = request.headers.get("accept-encoding") || "";
-
-  if (/\bgzip\b/i.test(acceptEncoding)) {
-    return new NextResponse(new Uint8Array(gzBuffer), {
-      status: 200,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Encoding": "gzip",
-        Vary: "Accept-Encoding",
-        "Cache-Control": "public, max-age=0, must-revalidate",
-      },
-    });
-  }
-
-  const htmlBuffer = zlib.gunzipSync(gzBuffer);
-  return new NextResponse(new Uint8Array(htmlBuffer), {
+  // Always decompress .html.gz in memory and return plain UTF-8 HTML without a
+  // manual Content-Encoding header so Next.js / CDN compression never double-gzips.
+  const html = zlib.gunzipSync(fs.readFileSync(gzFile)).toString("utf8");
+  return new NextResponse(html, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      Vary: "Accept-Encoding",
       "Cache-Control": "public, max-age=0, must-revalidate",
     },
   });

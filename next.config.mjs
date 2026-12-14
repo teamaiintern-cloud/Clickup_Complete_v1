@@ -13,6 +13,9 @@ const nextConfig = {
       "./tests/**/*",
       "./docs/**/*",
       "./supabase/**/*",
+      "./scripts/**/*",
+      "./.git/**/*",
+      "./.tmp-*/**/*",
     ],
   },
   outputFileTracingIncludes: {

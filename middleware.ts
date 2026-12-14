@@ -24,7 +24,7 @@ const PUBLIC_PATH_PREFIXES = [
 const WORKSPACE_UUID_PREFIX =
   /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i;
 const WORKSPACE_ROUTE =
-  /^\/[^/]+\/(dashboards|docs|goals|home|inbox|pulse|timesheets|whiteboards|setting|l|o|f|chat|meetings|syncup|sprints|forms|automations|templates|clips|ai|mindmaps|people|sheets|planner|teams|more|labs|apps|upgrade|posts|skills|artifacts|replies|assigned|all-tasks|my-tasks|trash|import)(\/|$)/i;
+  /^\/[^/]+\/(dashboards|docs|goals|home|inbox|timesheets|whiteboards|setting|l|o|f|chat|meetings|syncup|sprints|forms|automations|templates|clips|ai|mindmaps|people|sheets|planner|teams|more|apps|upgrade|posts|skills|artifacts|replies|assigned|all-tasks|my-tasks|trash|import)(\/|$)/i;
 const TASK_ROUTE = /^\/t(\/|$)/i;
 const LEGACY_PROTECTED_ROUTE = /^\/(home|settings?|lists?|tasks?)(\/|$)/i;
 

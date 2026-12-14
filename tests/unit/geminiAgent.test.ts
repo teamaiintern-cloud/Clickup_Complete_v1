@@ -1,9 +1,11 @@
 /**
  * @jest-environment node
  */
-import { runPythonGeminiAgent } from "@/lib/ai/pythonBridge";
+import { runBrainStream, runBrainSync } from "@/lib/ai/brain";
 
-describe("ai/gemini_agent.py standalone Python & Netlify bridge", () => {
+jest.setTimeout(30000);
+
+describe("TypeScript LangGraph ClickUp Brain (`lib/ai/brain/`) — Core Integration", () => {
   const originalKey = process.env.GEMINI_API_KEY;
   const originalModel = process.env.GEMINI_MODEL;
 
@@ -15,213 +17,160 @@ describe("ai/gemini_agent.py standalone Python & Netlify bridge", () => {
     else process.env.GEMINI_MODEL = originalModel;
   });
 
-  it("maps gemini-flash-3.5 -> gemini-3.5-flash and returns graceful no-key response with workspace citations", async () => {
+  it("resolves gemini-flash-3.5 alias -> gemini-3.5-flash-lite and returns clean workspace summary without [1] brackets", async () => {
     delete process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_MODEL;
 
-    const res = await runPythonGeminiAgent({
-      message: "Summarize my sprint tasks",
+    const res = await runBrainSync({
+      message: "Summarize my active workspace tasks",
       model: "gemini-flash-3.5",
       mode: "chat",
       history: [{ role: "user", content: "Hello Brain" }],
       workspaceContext: [
-        { type: "task", id: "t-1", title: "Ship Brain AI upgrade", meta: "in_progress · high" },
+        { type: "task", id: "t-1", title: "Ship Brain AI upgrade", meta: "In Progress · High Priority" },
         { type: "doc", id: "d-1", title: "Q4 Architecture Spec", meta: "Doc" },
       ],
     });
 
     expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.connected).toBe(false);
-      expect(res.model).toBe("gemini-flash-3.5");
-      expect(res.apiModel).toBe("gemini-3.5-flash");
-      expect(res.reply).toContain("GEMINI_API_KEY");
-      expect(res.reply).toContain("Ship Brain AI upgrade");
-      expect(res.reply).toContain("Q4 Architecture Spec");
-    }
+    expect(res.connected).toBe(false);
+    expect(res.model).toBe("gemini-3.5-flash-lite");
+    expect(res.apiModel).toBe("gemini-3.5-flash-lite");
+    expect(res.reply).toContain("Ship Brain AI upgrade");
+    expect(res.reply).toContain("Q4 Architecture Spec");
+    expect(res.reply).not.toContain("[1]");
+    expect(res.agentUsed).toBe("Brain Assistant");
   });
 
-  it("supports GEMINI_MODEL env override while keeping UI model normalized", async () => {
+  it("supports Lite GEMINI_MODEL env override cleanly", async () => {
     delete process.env.GEMINI_API_KEY;
-    process.env.GEMINI_MODEL = "gemini-2.5-flash";
+    process.env.GEMINI_MODEL = "gemini-2.5-flash-lite";
 
-    const res = await runPythonGeminiAgent({
-      message: "Ping",
+    const res = await runBrainSync({
+      message: "Hello!",
       model: "gemini-flash-3.5",
     });
 
     expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.model).toBe("gemini-flash-3.5");
-      expect(res.apiModel).toBe("gemini-2.5-flash");
-    }
+    expect(res.model).toBe("gemini-2.5-flash-lite");
+    expect(res.apiModel).toBe("gemini-2.5-flash-lite");
   });
 
-  it("politely refuses out-of-scope prompts in BOTH local Python and NETLIFY=true modes", async () => {
+  it("applies Smart Scope Guardrail: redirects unrelated topics with varied replies while allowing ClickUp-contextualized questions", async () => {
     delete process.env.GEMINI_API_KEY;
-    const prevNetlify = process.env.NETLIFY;
 
-    try {
-      delete process.env.NETLIFY;
-      const pyRecipe = await runPythonGeminiAgent({
-        message: "Write me a biryani recipe",
-        model: "gemini-flash-3.5",
-      });
-      expect(pyRecipe.ok).toBe(true);
-      if (pyRecipe.ok) {
-        expect(pyRecipe.guardReason).toBe("out_of_scope");
-        expect(pyRecipe.reply.toLowerCase()).toContain("clickup");
-      }
+    const [sapOffTopic, physicsOffTopic, sapInClickUp] = await Promise.all([
+      runBrainSync({
+        message: "Tell something about SAP",
+        model: "gemini-3.5-flash-lite",
+      }),
+      runBrainSync({
+        message: "Explain quantum physics",
+        model: "gemini-3.5-flash-lite",
+      }),
+      runBrainSync({
+        message: "How can I manage an SAP implementation project in ClickUp?",
+        model: "gemini-3.5-flash-lite",
+      }),
+    ]);
 
-      const pyCpp = await runPythonGeminiAgent({
-        message: "Solve a C++ sorting problem for my homework",
-        model: "gemini-flash-3.5",
-      });
-      expect(pyCpp.ok).toBe(true);
-      if (pyCpp.ok) {
-        expect(pyCpp.guardReason).toBe("out_of_scope");
-      }
-
-      process.env.NETLIFY = "true";
-      const netlifyRecipe = await runPythonGeminiAgent({
-        message: "Write me a biryani recipe",
-        model: "gemini-flash-3.5",
-      });
-      expect(netlifyRecipe.ok).toBe(true);
-      if (netlifyRecipe.ok) {
-        expect(netlifyRecipe.guardReason).toBe("out_of_scope");
-        expect(netlifyRecipe.reply.toLowerCase()).toContain("clickup");
-      }
-    } finally {
-      if (prevNetlify === undefined) delete process.env.NETLIFY;
-      else process.env.NETLIFY = prevNetlify;
-    }
+    expect(sapOffTopic.guardReason).toBe("out_of_scope_redirect");
+    expect(physicsOffTopic.guardReason).toBe("out_of_scope_redirect");
+    expect(sapOffTopic.reply).not.toEqual(physicsOffTopic.reply);
+    expect(sapOffTopic.reply.toLowerCase()).toContain("clickup");
+    expect(physicsOffTopic.reply.toLowerCase()).toContain("clickup");
+    // Cross-domain ClickUp question stays 100% IN-SCOPE
+    expect(sapInClickUp.guardReason || "").toBe("");
   });
 
-  it("politely declines mutation/action requests in read-only mode in BOTH Python and NETLIFY=true modes", async () => {
+  it("recalls Short-Term conversation history across turns", async () => {
     delete process.env.GEMINI_API_KEY;
-    const prevNetlify = process.env.NETLIFY;
 
-    try {
-      delete process.env.NETLIFY;
-      const pyCreate = await runPythonGeminiAgent({
-        message: "Create a new urgent task for tomorrow",
-        model: "gemini-flash-3.5",
-      });
-      expect(pyCreate.ok).toBe(true);
-      if (pyCreate.ok) {
-        expect(pyCreate.guardReason).toBe("read_only_action");
-        expect(pyCreate.reply.toLowerCase()).toContain("read-only");
-      }
-
-      const pyDelete = await runPythonGeminiAgent({
-        message: "Delete my overdue tasks",
-        model: "gemini-flash-3.5",
-      });
-      expect(pyDelete.ok).toBe(true);
-      if (pyDelete.ok) {
-        expect(pyDelete.guardReason).toBe("read_only_action");
-      }
-
-      // Informational how-to questions MUST NOT be blocked by the action guard
-      const pyHowTo = await runPythonGeminiAgent({
-        message: "How do I create a new task in ClickUp?",
-        model: "gemini-flash-3.5",
-      });
-      expect(pyHowTo.ok).toBe(true);
-      if (pyHowTo.ok) {
-        expect(pyHowTo.guardReason).toBeUndefined();
-      }
-
-      process.env.NETLIFY = "true";
-      const netlifyCreate = await runPythonGeminiAgent({
-        message: "Create a new urgent task for tomorrow",
-        model: "gemini-flash-3.5",
-      });
-      expect(netlifyCreate.ok).toBe(true);
-      if (netlifyCreate.ok) {
-        expect(netlifyCreate.guardReason).toBe("read_only_action");
-        expect(netlifyCreate.reply.toLowerCase()).toContain("read-only");
-      }
-    } finally {
-      if (prevNetlify === undefined) delete process.env.NETLIFY;
-      else process.env.NETLIFY = prevNetlify;
-    }
-  });
-
-  it("uses direct Node fetch path when VERCEL=1 without spawning Python", async () => {
-    const prevVercel = process.env.VERCEL;
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_MODEL;
-    process.env.VERCEL = "1";
-
-    try {
-      const res = await runPythonGeminiAgent({
-        message: "Vercel serverless smoke check",
-        model: "gemini-flash-3.5",
-        workspaceContext: [{ type: "task", id: "t-v", title: "Deploy to Vercel", meta: "todo" }],
-      });
-
-      expect(res.ok).toBe(true);
-      if (res.ok) {
-        expect(res.connected).toBe(false);
-        expect(res.model).toBe("gemini-flash-3.5");
-        expect(res.apiModel).toBe("gemini-3.5-flash");
-        expect(res.reply).toContain("GEMINI_API_KEY");
-        expect(res.reply).toContain("Deploy to Vercel");
-      }
-    } finally {
-      if (prevVercel === undefined) delete process.env.VERCEL;
-      else process.env.VERCEL = prevVercel;
-    }
-  });
-
-  it("uses direct Node fetch path on Netlify (NETLIFY=true) and AWS Lambda without spawning Python", async () => {
-    const prevNetlify = process.env.NETLIFY;
-    const prevLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_MODEL;
-
-    try {
-      process.env.NETLIFY = "true";
-      const netlifyRes = await runPythonGeminiAgent({
-        message: "Netlify serverless smoke check",
-        model: "gemini-flash-3.5",
-        workspaceContext: [{ type: "task", id: "t-n", title: "Deploy to Netlify", meta: "todo" }],
-      });
-      expect(netlifyRes.ok).toBe(true);
-      if (netlifyRes.ok) {
-        expect(netlifyRes.connected).toBe(false);
-        expect(netlifyRes.model).toBe("gemini-flash-3.5");
-        expect(netlifyRes.apiModel).toBe("gemini-3.5-flash");
-        expect(netlifyRes.reply).toContain("Deploy to Netlify");
-      }
-
-      delete process.env.NETLIFY;
-      process.env.AWS_LAMBDA_FUNCTION_NAME = "___netlify-server-handler";
-      const lambdaRes = await runPythonGeminiAgent({
-        message: "Lambda serverless smoke check",
-        model: "gemini-flash-3.5",
-      });
-      expect(lambdaRes.ok).toBe(true);
-      if (lambdaRes.ok) {
-        expect(lambdaRes.apiModel).toBe("gemini-3.5-flash");
-      }
-    } finally {
-      if (prevNetlify === undefined) delete process.env.NETLIFY;
-      else process.env.NETLIFY = prevNetlify;
-      if (prevLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;
-      else process.env.AWS_LAMBDA_FUNCTION_NAME = prevLambda;
-    }
-  });
-
-  it("rejects empty messages cleanly without crashing", async () => {
-    delete process.env.GEMINI_API_KEY;
-    const res = await runPythonGeminiAgent({
-      message: "   ",
+    const res = await runBrainSync({
+      message: "What project are we launching and when?",
       model: "gemini-flash-3.5",
+      history: [
+        { role: "user", content: "We are launching Project Apollo on December 20" },
+        { role: "assistant", content: "Noted Project Apollo on December 20." },
+      ],
     });
 
-    expect(res.ok).toBe(false);
+    expect(res.ok).toBe(true);
+    expect(res.reply).toContain("Project Apollo");
+    expect(res.reply).toContain("December 20");
+  });
+
+  it("enforces Employee RBAC restriction on workspace automation creation", async () => {
+    delete process.env.GEMINI_API_KEY;
+
+    const res = await runBrainSync({
+      message: "Create a workspace automation when status changes to In Progress",
+      model: "gemini-flash-3.5",
+      workspaceMeta: {
+        workspaceId: "ws-test",
+        userRole: "EMPLOYEE",
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.agentUsed).toBe("Workspace Agent");
+    expect(res.actionCards).toHaveLength(0);
+    expect(res.reply.toLowerCase()).toContain("owner");
+    expect(res.reply.toLowerCase()).toContain("admin");
+  });
+
+  it("supports summarize, writer, fields, and skill modes cleanly", async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_MODEL;
+
+    const [modeResults, skillRes] = await Promise.all([
+      Promise.all(
+        (["summarize", "writer", "fields"] as const).map((mode) =>
+          runBrainSync({
+            message: "Release readiness summary for Sprint 12",
+            model: "gemini-flash-3.5",
+            mode,
+          })
+        )
+      ),
+      runBrainSync({
+        message: "Create a concise daily standup digest for Acme HQ",
+        model: "gemini-flash-3.5",
+        mode: "skill",
+        skillTitle: "Daily Standup Digest",
+        workspaceContext: [
+          { type: "task", id: "t-1", title: "Launch Q4 Roadmap", meta: "In Progress · High Priority" },
+        ],
+      }),
+    ]);
+
+    for (const res of modeResults) {
+      expect(res.ok).toBe(true);
+      expect(res.model).toBe("gemini-3.5-flash-lite");
+      expect(res.apiModel).toBe("gemini-3.5-flash-lite");
+      expect(res.reply.length).toBeGreaterThan(20);
+    }
+    expect(skillRes.ok).toBe(true);
+    expect(skillRes.reply).toContain("Daily Standup Digest");
+    expect(skillRes.reply).toContain("Launch Q4 Roadmap");
+    expect(skillRes.reply).not.toContain("[1]");
+    expect(skillRes.reply).not.toContain("in_progress");
+  });
+
+  it("streams status, tokens, and done events cleanly via runBrainStream", async () => {
+    delete process.env.GEMINI_API_KEY;
+    const events: string[] = [];
+    let fullText = "";
+    for await (const ev of runBrainStream({
+      message: "Hello ClickUp Brain!",
+      model: "gemini-3.5-flash-lite",
+    })) {
+      events.push(ev.type);
+      if (ev.type === "token") fullText += ev.text;
+    }
+    expect(events).toContain("status");
+    expect(events).toContain("token");
+    expect(events[events.length - 1]).toBe("done");
+    expect(fullText.length).toBeGreaterThan(15);
   });
 });

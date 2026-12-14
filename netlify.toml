@@ -1,16 +1,12 @@
 [build]
-  command = "npm run build"
+  command = "npm run build:slim"
   publish = ".next"
 
 [build.environment]
-  NODE_VERSION = "22"
-  NODE_OPTIONS = "--max-old-space-size=4096"
+  NODE_VERSION = "20"
+  NPM_FLAGS = "--include=dev"
+  NEXT_TELEMETRY_DISABLED = "1"
+  BUILD_MAX_OLD_SPACE_MB = "3072"
 
-[functions]
-  included_files = [
-    "marketing-pages/**",
-    "!public/assets/**",
-    "!tests/**",
-    "!docs/**",
-    "!supabase/**"
-  ]
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

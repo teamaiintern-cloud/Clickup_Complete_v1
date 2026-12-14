@@ -9,7 +9,7 @@ import {
   Text,
 } from "@react-email/components";
 import * as React from "react";
-import { User, Workspace } from "../server-actions/types";
+import { User, Workspace } from "@/types/domain";
 
 export default function InvitationToWorkspace({
   userFullName,

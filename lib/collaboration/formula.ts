@@ -111,7 +111,7 @@ export function evaluateFormula(
   };
 
   const parseComparison = (): FormulaValue => {
-    let left = parseAdditive();
+    const left = parseAdditive();
     skip();
     const operators = ["==", "!=", "<=", ">=", "<", ">"];
     const op = operators.find((candidate) => src.startsWith(candidate, index));

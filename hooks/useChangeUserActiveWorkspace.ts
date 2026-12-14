@@ -1,8 +1,8 @@
 "use client";
-import { User, Workspace } from "@/app/server-actions/types";
-import { getUserById } from "@/app/server-actions/user/getUserById";
-import { updateUser } from "@/app/server-actions/user/updateUser";
-import { getWorkspaceById } from "@/app/server-actions/workspace/getWorkspaceById";
+import { User, Workspace } from "@/types/domain";
+import { getUserById } from "@/lib/actions/user/getUserById";
+import { updateUser } from "@/lib/actions/user/updateUser";
+import { getWorkspaceById } from "@/lib/actions/workspace/getWorkspaceById";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 

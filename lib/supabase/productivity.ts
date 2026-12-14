@@ -239,16 +239,25 @@ export async function deleteReminder(id: string, attachmentPath?: string | null)
 export const HOME_CARDS = [
   "recents",
   "my-work",
-  "assigned",
-  "favorites",
-  "priorities",
-  "personal-list",
-  "assigned-comments",
   "agenda",
+  "assigned",
+  "priorities",
+  "assigned-comments",
+  "personal-list",
+  "favorites",
   "reminders",
 ] as const;
 
 export type HomeCardKey = (typeof HOME_CARDS)[number];
+export type ExtendedHomeCardKey = HomeCardKey | "notepad";
+
+export type HomeConfig = {
+  hidden: ExtendedHomeCardKey[];
+  density: "cozy" | "compact";
+  cardOrder?: ExtendedHomeCardKey[];
+};
+
+const DB_HOME_CARD_SET = new Set<string>(HOME_CARDS);
 
 export async function listHomeCardOrder(workspaceId: string): Promise<HomeCardKey[]> {
   const userId = await requireCurrentUserId();
@@ -260,15 +269,19 @@ export async function listHomeCardOrder(workspaceId: string): Promise<HomeCardKe
     .eq("user_id", userId)
     .order("position", { ascending: true });
   assertOk(error, "Could not load the home layout.");
-  const saved = (data ?? []).map((row) => String(row.card_key) as HomeCardKey);
+  const saved = (data ?? [])
+    .map((row) => String(row.card_key))
+    .filter((k): k is HomeCardKey => DB_HOME_CARD_SET.has(k));
   return [...saved, ...HOME_CARDS.filter((key) => !saved.includes(key))];
 }
 
 export async function saveHomeCardOrder(workspaceId: string, keys: HomeCardKey[]) {
   const userId = await requireCurrentUserId();
   const supabase = createClient();
+  const validKeys = keys.filter((k) => DB_HOME_CARD_SET.has(k));
+  if (validKeys.length === 0) return;
   const { error } = await supabase.from("home_card_orders").upsert(
-    keys.map((card_key, position) => ({
+    validKeys.map((card_key, position) => ({
       workspace_id: workspaceId,
       user_id: userId,
       card_key,
@@ -277,6 +290,45 @@ export async function saveHomeCardOrder(workspaceId: string, keys: HomeCardKey[]
     { onConflict: "workspace_id,user_id,card_key" }
   );
   assertOk(error, "Could not save the home layout.");
+}
+
+export async function loadHomeConfig(workspaceId: string): Promise<HomeConfig> {
+  if (!workspaceId) return { hidden: [], density: "cozy" };
+  const userId = await requireCurrentUserId();
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("user_workspace_settings")
+    .select("home_config")
+    .eq("workspace_id", workspaceId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  const raw =
+    data?.home_config && typeof data.home_config === "object"
+      ? (data.home_config as Record<string, unknown>)
+      : {};
+  const hidden = Array.isArray(raw.hidden)
+    ? raw.hidden.filter((v): v is ExtendedHomeCardKey => typeof v === "string")
+    : [];
+  const density = raw.density === "compact" ? "compact" : "cozy";
+  const cardOrder = Array.isArray(raw.cardOrder)
+    ? raw.cardOrder.filter((v): v is ExtendedHomeCardKey => typeof v === "string")
+    : undefined;
+  return { hidden, density, cardOrder };
+}
+
+export async function saveHomeConfig(workspaceId: string, config: HomeConfig): Promise<void> {
+  if (!workspaceId) return;
+  const userId = await requireCurrentUserId();
+  const supabase = createClient();
+  const { error } = await supabase.from("user_workspace_settings").upsert(
+    {
+      workspace_id: workspaceId,
+      user_id: userId,
+      home_config: config,
+    },
+    { onConflict: "workspace_id,user_id" }
+  );
+  assertOk(error, "Could not save Home card preferences.");
 }
 
 export async function listRecentSearches(workspaceId: string): Promise<string[]> {

@@ -1,4 +1,4 @@
-import { getSpaces } from "@/app/server-actions/space/getSpaces";
+import { getSpaces } from "@/lib/actions/space/getSpaces";
 import { useQuery } from "@tanstack/react-query";
 import { useUsersGetUserById } from "./useUsersGetUserById";
 import useGetCurrentUser from "./useGetCurrentUser";

@@ -134,7 +134,7 @@ export function groupTasks<T extends ViewTask>(
     }
     return Array.from(buckets.entries()).map(([id, items]) => ({
       id,
-      label: id === "unassigned" ? "Unassigned" : options?.assigneeNames?.[id] || `Assignee ${id.slice(0, 6)}`,
+      label: id === "unassigned" ? "Unassigned" : options?.assigneeNames?.[id] || "Team Member",
       tasks: items,
     }));
   }

@@ -389,7 +389,6 @@ async function runAuthAndCoreFlow(browser, user, ids) {
   const placeholders = [
     ['dashboards', 'Dashboards'],
     ['goals', 'Goals'],
-    ['pulse', 'Pulse'],
     ['timesheets', 'Timesheets'],
   ];
   for (const [route, heading] of placeholders) {
@@ -462,7 +461,7 @@ async function runAuthAndCoreFlow(browser, user, ids) {
     .getByText(taskName, { exact: true })
     .click();
   await page.waitForURL(new RegExp(`/t/${createdTask.id}$`), { timeout: 10000 });
-  assert.equal(await page.locator('input.text-3xl').inputValue(), taskName);
+  assert.equal(await page.locator('[data-testid="task-detail-name-input"]').inputValue(), taskName);
   const customIdText = (
     await page.locator('[data-testid="share-task-id-btn"]').innerText()
   ).trim();
@@ -920,7 +919,7 @@ async function runViewsFlow(browser, user, ids) {
     const row = page.locator(`[data-testid="table-row"][data-task-name="${renamed}"]`);
     await row.waitFor({ timeout: 15000 });
     assert.equal(await row.getByLabel(`Table status ${renamed}`).inputValue(), 'In Progress');
-    assert.equal(await row.locator('input[type="date"]').inputValue(), dayKey);
+    assert.equal(await row.getByLabel(`Table due ${renamed}`).inputValue(), dayKey);
 
     const stored = await request(
       `/rest/v1/tasks?id=eq.${task.id}&select=task_name,status,due_date`,
@@ -1750,10 +1749,10 @@ async function runDocsFlow(browser, user, ids) {
     await page.waitForURL(/\/docs\/[0-9a-f-]+$/i, { timeout: 15000, waitUntil: 'commit' });
     const clonedDocId = new URL(page.url()).pathname.split('/').pop();
     await page.getByTestId('doc-page').filter({ hasText: nested }).click();
-    await page.getByText('Child body', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByTestId('tiptap-editor').getByText('Child body', { exact: true }).waitFor({ timeout: 10000 });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByTestId('doc-page').filter({ hasText: nested }).click();
-    await page.getByText('Child body', { exact: true }).waitFor({ timeout: 10000 });
+    await page.getByTestId('tiptap-editor').getByText('Child body', { exact: true }).waitFor({ timeout: 10000 });
     const clonedPages = await request(`/rest/v1/doc_pages?doc_id=eq.${clonedDocId}&select=id,title,body_text,parent_page_id,position`, { token: user.token });
     const clonedChild = (clonedPages.data ?? []).find((row) => row.title === nested);
     const clonedBlocks = clonedChild ? JSON.parse(clonedChild.body_text).blocks : [];

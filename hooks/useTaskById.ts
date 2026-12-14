@@ -1,6 +1,6 @@
-import { getCurrentTaskData } from "@/app/server-actions/task/getCurrentTaskData";
-import { getTaskLocation } from "@/app/server-actions/task/getTaskLocation";
-import { Task } from "@/app/server-actions/types";
+import { getCurrentTaskData } from "@/lib/actions/task/getCurrentTaskData";
+import { getTaskLocation } from "@/lib/actions/task/getTaskLocation";
+import { Task } from "@/types/domain";
 import { useQuery } from "@tanstack/react-query";
 
 export const useTaskById = (taskId: string | null) => {

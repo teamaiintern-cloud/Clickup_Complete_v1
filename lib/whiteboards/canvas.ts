@@ -6,11 +6,15 @@ export type WhiteboardShapeKind =
   | "ellipse"
   | "diamond"
   | "triangle"
+  | "hexagon"
   | "pill"
   | "star"
   | "parallelogram"
   | "cylinder"
   | "callout";
+
+export type ConnectorPort = "top" | "right" | "bottom" | "left" | "auto";
+export type ConnectorMarker = "none" | "arrow" | "open_arrow" | "circle" | "diamond";
 
 export type WhiteboardItemKind =
   | WhiteboardShapeKind
@@ -31,6 +35,7 @@ export const SHAPE_CATALOG: Array<{ kind: WhiteboardShapeKind; label: string }> 
   { kind: "ellipse", label: "Circle" },
   { kind: "diamond", label: "Diamond" },
   { kind: "triangle", label: "Triangle" },
+  { kind: "hexagon", label: "Hexagon" },
   { kind: "pill", label: "Pill" },
   { kind: "star", label: "Star" },
   { kind: "parallelogram", label: "Parallelogram" },
@@ -64,6 +69,12 @@ export type WhiteboardItemStyle = {
   connectorStyle?: "straight" | "elbow" | "curved";
   arrowStart?: boolean;
   arrowEnd?: boolean;
+  startMarker?: ConnectorMarker;
+  endMarker?: ConnectorMarker;
+  fromPort?: ConnectorPort;
+  toPort?: ConnectorPort;
+  freeStart?: WhiteboardPoint;
+  freeEnd?: WhiteboardPoint;
   connectorLabel?: string;
   authorName?: string;
   embedUrl?: string;
@@ -441,63 +452,434 @@ export function orderedFrames(items: WhiteboardItem[]): WhiteboardItem[] {
     .sort((a, b) => a.frameOrder - b.frameOrder || a.y - b.y || a.x - b.x);
 }
 
-/** Smart magnetic anchor computation between two shapes' border midpoints. */
+/** Computes the exact canvas-space coordinates of a shape's connection port (rotation-aware). */
+export function getNodePortPoint(
+  item: WhiteboardItem,
+  port: Exclude<ConnectorPort, "auto">
+): WhiteboardPoint {
+  const cx = item.x + item.width / 2;
+  const cy = item.y + item.height / 2;
+  let localX = 0;
+  let localY = 0;
+  if (port === "top") localY = -item.height / 2;
+  else if (port === "bottom") localY = item.height / 2;
+  else if (port === "left") localX = -item.width / 2;
+  else if (port === "right") localX = item.width / 2;
+
+  const deg = item.rotation ?? 0;
+  if (!deg) return { x: cx + localX, y: cy + localY };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: cx + localX * cos - localY * sin,
+    y: cy + localX * sin + localY * cos,
+  };
+}
+
+/** Finds the closest cardinal port on a node to a given canvas point. */
+export function findNearestPort(
+  item: WhiteboardItem,
+  point: WhiteboardPoint
+): Exclude<ConnectorPort, "auto"> {
+  const ports: Array<Exclude<ConnectorPort, "auto">> = ["top", "right", "bottom", "left"];
+  let best: Exclude<ConnectorPort, "auto"> = "right";
+  let bestDist = Infinity;
+  for (const port of ports) {
+    const p = getNodePortPoint(item, port);
+    const d = Math.hypot(p.x - point.x, p.y - point.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = port;
+    }
+  }
+  return best;
+}
+
+export type ResolvedConnectorGeometry = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  mx: number;
+  my: number;
+  fromSide: Exclude<ConnectorPort, "auto">;
+  toSide: Exclude<ConnectorPort, "auto">;
+};
+
+/** Full port-aware & floating-endpoint connector geometry resolver. */
+export function resolveConnectorGeometry(
+  connector: WhiteboardItem,
+  itemsById: Map<string, WhiteboardItem>
+): ResolvedConnectorGeometry | null {
+  const from = connector.fromItemId ? itemsById.get(connector.fromItemId) ?? null : null;
+  const to = connector.toItemId ? itemsById.get(connector.toItemId) ?? null : null;
+  const freeStart = connector.style?.freeStart ?? null;
+  const freeEnd = connector.style?.freeEnd ?? null;
+
+  if (!from && !freeStart) return null;
+  if (!to && !freeEnd) return null;
+
+  const fc = from
+    ? { x: from.x + from.width / 2, y: from.y + from.height / 2 }
+    : freeStart!;
+  const tc = to
+    ? { x: to.x + to.width / 2, y: to.y + to.height / 2 }
+    : freeEnd!;
+  const dx = tc.x - fc.x;
+  const dy = tc.y - fc.y;
+
+  const autoFromSide: Exclude<ConnectorPort, "auto"> =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : dy >= 0 ? "bottom" : "top";
+  const autoToSide: Exclude<ConnectorPort, "auto"> =
+    Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "left" : "right") : dy >= 0 ? "top" : "bottom";
+
+  const requestedFrom = connector.style?.fromPort;
+  const requestedTo = connector.style?.toPort;
+  const fromSide: Exclude<ConnectorPort, "auto"> =
+    requestedFrom && requestedFrom !== "auto" ? requestedFrom : autoFromSide;
+  const toSide: Exclude<ConnectorPort, "auto"> =
+    requestedTo && requestedTo !== "auto" ? requestedTo : autoToSide;
+
+  const p1 = from ? getNodePortPoint(from, fromSide) : freeStart!;
+  const p2 = to ? getNodePortPoint(to, toSide) : freeEnd!;
+
+  return {
+    x1: p1.x,
+    y1: p1.y,
+    x2: p2.x,
+    y2: p2.y,
+    mx: (p1.x + p2.x) / 2,
+    my: (p1.y + p2.y) / 2,
+    fromSide,
+    toSide,
+  };
+}
+
+/** Smart magnetic anchor computation between two shapes' border midpoints (or floating endpoints). */
 export function resolveConnectorPoints(
   connector: WhiteboardItem,
   itemsById: Map<string, WhiteboardItem>
 ): { x1: number; y1: number; x2: number; y2: number; mx: number; my: number } | null {
-  if (!connector.fromItemId || !connector.toItemId) return null;
-  const from = itemsById.get(connector.fromItemId);
-  const to = itemsById.get(connector.toItemId);
-  if (!from || !to) return null;
+  const geom = resolveConnectorGeometry(connector, itemsById);
+  if (!geom) return null;
+  return { x1: geom.x1, y1: geom.y1, x2: geom.x2, y2: geom.y2, mx: geom.mx, my: geom.my };
+}
 
-  const fc = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-  const tc = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
-  const dx = tc.x - fc.x;
-  const dy = tc.y - fc.y;
+function portVector(side: Exclude<ConnectorPort, "auto">): { x: number; y: number } {
+  if (side === "right") return { x: 1, y: 0 };
+  if (side === "left") return { x: -1, y: 0 };
+  if (side === "bottom") return { x: 0, y: 1 };
+  return { x: 0, y: -1 };
+}
 
-  let x1 = fc.x;
-  let y1 = fc.y;
-  let x2 = tc.x;
-  let y2 = tc.y;
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    if (dx >= 0) {
-      x1 = from.x + from.width;
-      x2 = to.x;
-    } else {
-      x1 = from.x;
-      x2 = to.x + to.width;
-    }
-  } else {
-    if (dy >= 0) {
-      y1 = from.y + from.height;
-      y2 = to.y;
-    } else {
-      y1 = from.y;
-      y2 = to.y + to.height;
+function roundedPolylinePath(pts: WhiteboardPoint[], radius = 10): string {
+  if (pts.length < 2) return "";
+  const clean: WhiteboardPoint[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = clean[clean.length - 1];
+    if (Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y) > 0.5) {
+      clean.push(pts[i]);
     }
   }
-
-  return { x1, y1, x2, y2, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
+  if (clean.length < 2) return `M ${pts[0].x} ${pts[0].y}`;
+  let d = `M ${clean[0].x} ${clean[0].y}`;
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const len1 = Math.hypot(v1x, v1y);
+    const len2 = Math.hypot(v2x, v2y);
+    const r = Math.min(radius, len1 / 2, len2 / 2);
+    if (r < 1) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+    const pStart = { x: curr.x + (v1x / len1) * r, y: curr.y + (v1y / len1) * r };
+    const pEnd = { x: curr.x + (v2x / len2) * r, y: curr.y + (v2y / len2) * r };
+    d += ` L ${pStart.x} ${pStart.y} Q ${curr.x} ${curr.y} ${pEnd.x} ${pEnd.y}`;
+  }
+  const last = clean[clean.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
 }
 
 export function buildConnectorSvgPath(
-  pts: { x1: number; y1: number; x2: number; y2: number },
+  pts: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    fromSide?: Exclude<ConnectorPort, "auto">;
+    toSide?: Exclude<ConnectorPort, "auto">;
+  },
   style: "straight" | "elbow" | "curved" = "straight"
 ): string {
   const { x1, y1, x2, y2 } = pts;
+  const fromSide =
+    pts.fromSide ??
+    (Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? (x2 >= x1 ? "right" : "left") : y2 >= y1 ? "bottom" : "top");
+  const toSide =
+    pts.toSide ??
+    (Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? (x2 >= x1 ? "left" : "right") : y2 >= y1 ? "top" : "bottom");
+
   if (style === "elbow") {
-    const mx = (x1 + x2) / 2;
-    return `M ${x1} ${y1} L ${mx} ${y1} L ${mx} ${y2} L ${x2} ${y2}`;
+    const stub = 24;
+    const fv = portVector(fromSide);
+    const tv = portVector(toSide);
+    const s1 = { x: x1 + fv.x * stub, y: y1 + fv.y * stub };
+    const s2 = { x: x2 + tv.x * stub, y: y2 + tv.y * stub };
+    const horizStart = fromSide === "left" || fromSide === "right";
+    const horizEnd = toSide === "left" || toSide === "right";
+    const waypoints: WhiteboardPoint[] = [{ x: x1, y: y1 }, s1];
+    if (horizStart && horizEnd) {
+      const mx = (s1.x + s2.x) / 2;
+      waypoints.push({ x: mx, y: s1.y }, { x: mx, y: s2.y });
+    } else if (!horizStart && !horizEnd) {
+      const my = (s1.y + s2.y) / 2;
+      waypoints.push({ x: s1.x, y: my }, { x: s2.x, y: my });
+    } else if (horizStart && !horizEnd) {
+      waypoints.push({ x: s2.x, y: s1.y });
+    } else {
+      waypoints.push({ x: s1.x, y: s2.y });
+    }
+    waypoints.push(s2, { x: x2, y: y2 });
+    return roundedPolylinePath(waypoints, 10);
   }
   if (style === "curved") {
-    const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
-    const c1x = x1 + (x2 >= x1 ? dx : -dx);
-    const c2x = x2 + (x2 >= x1 ? -dx : dx);
-    return `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
+    const dist = Math.max(44, Math.min(180, Math.hypot(x2 - x1, y2 - y1) * 0.42));
+    const fv = portVector(fromSide);
+    const tv = portVector(toSide);
+    const c1x = x1 + fv.x * dist;
+    const c1y = y1 + fv.y * dist;
+    const c2x = x2 + tv.x * dist;
+    const c2y = y2 + tv.y * dist;
+    return `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`;
   }
   return `M ${x1} ${y1} L ${x2} ${y2}`;
+}
+
+/** Smooth quadratic SVG path for natural pen & highlighter strokes. */
+export function buildSmoothFreehandPath(points: WhiteboardPoint[]): string {
+  if (points.length === 0) return "";
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y} L ${points[0].x + 0.5} ${points[0].y + 0.5}`;
+  if (points.length === 2) return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const midX = (points[i].x + points[i + 1].x) / 2;
+    const midY = (points[i].y + points[i + 1].y) / 2;
+    d += ` Q ${points[i].x} ${points[i].y} ${midX} ${midY}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+export type AlignmentGuide = {
+  axis: "x" | "y";
+  pos: number;
+  start: number;
+  end: number;
+};
+
+/** Computes live magnetic alignment guides & snap delta while dragging shapes. */
+export function computeAlignmentGuides(
+  movingBox: { x: number; y: number; width: number; height: number },
+  staticItems: WhiteboardItem[],
+  threshold = 6
+): { snapDx: number; snapDy: number; guides: AlignmentGuide[] } {
+  const candidates = staticItems.filter(
+    (i) => i.kind !== "connector" && i.kind !== "freehand" && i.kind !== "highlighter"
+  );
+  if (candidates.length === 0) return { snapDx: 0, snapDy: 0, guides: [] };
+
+  const mLeft = movingBox.x;
+  const mCx = movingBox.x + movingBox.width / 2;
+  const mRight = movingBox.x + movingBox.width;
+  const mTop = movingBox.y;
+  const mCy = movingBox.y + movingBox.height / 2;
+  const mBottom = movingBox.y + movingBox.height;
+
+  let bestDx = 0;
+  let minDistX = threshold + 1;
+  let guideX: AlignmentGuide | null = null;
+
+  let bestDy = 0;
+  let minDistY = threshold + 1;
+  let guideY: AlignmentGuide | null = null;
+
+  for (const s of candidates) {
+    const sLeft = s.x;
+    const sCx = s.x + s.width / 2;
+    const sRight = s.x + s.width;
+    const sTop = s.y;
+    const sCy = s.y + s.height / 2;
+    const sBottom = s.y + s.height;
+
+    const xPairs: Array<[number, number]> = [
+      [mLeft, sLeft],
+      [mLeft, sRight],
+      [mCx, sCx],
+      [mRight, sLeft],
+      [mRight, sRight],
+    ];
+    for (const [mVal, sVal] of xPairs) {
+      const dist = Math.abs(sVal - mVal);
+      if (dist < minDistX) {
+        minDistX = dist;
+        bestDx = sVal - mVal;
+        guideX = {
+          axis: "x",
+          pos: sVal,
+          start: Math.min(mTop, sTop) - 24,
+          end: Math.max(mBottom, sBottom) + 24,
+        };
+      }
+    }
+
+    const yPairs: Array<[number, number]> = [
+      [mTop, sTop],
+      [mTop, sBottom],
+      [mCy, sCy],
+      [mBottom, sTop],
+      [mBottom, sBottom],
+    ];
+    for (const [mVal, sVal] of yPairs) {
+      const dist = Math.abs(sVal - mVal);
+      if (dist < minDistY) {
+        minDistY = dist;
+        bestDy = sVal - mVal;
+        guideY = {
+          axis: "y",
+          pos: sVal,
+          start: Math.min(mLeft, sLeft) - 24,
+          end: Math.max(mRight, sRight) + 24,
+        };
+      }
+    }
+  }
+
+  const guides: AlignmentGuide[] = [];
+  if (guideX) guides.push(guideX);
+  if (guideY) guides.push(guideY);
+  return { snapDx: bestDx, snapDy: bestDy, guides };
+}
+
+function xmlEscape(str: string): string {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Exports the entire whiteboard canvas into a crisp standalone SVG document. */
+export function exportWhiteboardSvg(
+  title: string,
+  items: WhiteboardItem[],
+  background = "#FFFFFF"
+): string {
+  const nonConn = items.filter((i) => i.kind !== "connector");
+  const minX = nonConn.length > 0 ? Math.min(...nonConn.map((i) => i.x)) - 48 : 0;
+  const minY = nonConn.length > 0 ? Math.min(...nonConn.map((i) => i.y)) - 48 : 0;
+  const maxX = nonConn.length > 0 ? Math.max(...nonConn.map((i) => i.x + Math.max(40, i.width))) + 48 : 1200;
+  const maxY = nonConn.length > 0 ? Math.max(...nonConn.map((i) => i.y + Math.max(40, i.height))) + 48 : 800;
+  const width = Math.max(600, Math.round(maxX - minX));
+  const height = Math.max(400, Math.round(maxY - minY));
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const sorted = [...items].sort((a, b) => a.zIndex - b.zIndex);
+
+  const elements: string[] = [];
+  for (const item of sorted) {
+    if (item.kind === "connector") {
+      const geom = resolveConnectorGeometry(item, byId);
+      if (!geom) continue;
+      const d = buildConnectorSvgPath(geom, item.style?.connectorStyle ?? "straight");
+      const stroke = item.color || "#5F55EE";
+      const sw = item.style?.strokeWidth ?? 2;
+      const dash =
+        item.style?.strokeStyle === "dashed"
+          ? ' stroke-dasharray="6 4"'
+          : item.style?.strokeStyle === "dotted"
+            ? ' stroke-dasharray="2 4"'
+            : "";
+      const endMarker = item.style?.endMarker ?? (item.style?.arrowEnd === false ? "none" : "arrow");
+      elements.push(
+        `<path d="${d}" fill="none" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dash}${
+          endMarker !== "none" ? ' marker-end="url(#svg-arrow)"' : ""
+        } />`
+      );
+      if (item.style?.connectorLabel) {
+        const lbl = xmlEscape(item.style.connectorLabel);
+        const boxW = Math.max(48, lbl.length * 7 + 16);
+        elements.push(
+          `<g transform="translate(${geom.mx},${geom.my})"><rect x="${-boxW / 2}" y="-11" width="${boxW}" height="22" rx="6" fill="#FFFFFF" stroke="#CBD5E1" /><text text-anchor="middle" dominant-baseline="central" font-family="Inter,sans-serif" font-size="11" fill="#0F172A">${lbl}</text></g>`
+        );
+      }
+      continue;
+    }
+
+    if (item.kind === "freehand" || item.kind === "highlighter") {
+      const d = buildSmoothFreehandPath(item.points);
+      if (!d) continue;
+      elements.push(
+        `<path d="${d}" fill="none" stroke="${xmlEscape(item.color || "#5F55EE")}" stroke-width="${
+          item.kind === "highlighter" ? 14 : item.style?.strokeWidth ?? 3
+        }" stroke-opacity="${item.kind === "highlighter" ? 0.35 : 1}" stroke-linecap="round" stroke-linejoin="round" />`
+      );
+      continue;
+    }
+
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    const rot = item.rotation ? ` transform="rotate(${item.rotation} ${cx} ${cy})"` : "";
+    const fill = item.kind === "text" ? "none" : item.color || "#FFFFFF";
+    const stroke = item.kind === "text" ? "none" : item.style?.borderColor || "#CBD5E1";
+    const sw = item.style?.strokeWidth ?? (item.kind === "frame" ? 2 : 1.5);
+    const dash = item.kind === "frame" ? ' stroke-dasharray="6 4"' : "";
+
+    let shapeEl = "";
+    if (item.kind === "ellipse") {
+      shapeEl = `<ellipse cx="${cx}" cy="${cy}" rx="${item.width / 2}" ry="${item.height / 2}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}" />`;
+    } else if (item.kind === "diamond") {
+      shapeEl = `<polygon points="${cx},${item.y} ${item.x + item.width},${cy} ${cx},${item.y + item.height} ${item.x},${cy}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}" />`;
+    } else if (item.kind === "triangle") {
+      shapeEl = `<polygon points="${cx},${item.y} ${item.x + item.width},${item.y + item.height} ${item.x},${item.y + item.height}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}" />`;
+    } else if (item.kind === "hexagon") {
+      const dx = item.width * 0.22;
+      shapeEl = `<polygon points="${item.x + dx},${item.y} ${item.x + item.width - dx},${item.y} ${item.x + item.width},${cy} ${item.x + item.width - dx},${item.y + item.height} ${item.x + dx},${item.y + item.height} ${item.x},${cy}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}" />`;
+    } else if (item.kind === "parallelogram") {
+      const dx = item.width * 0.16;
+      shapeEl = `<polygon points="${item.x + dx},${item.y} ${item.x + item.width},${item.y} ${item.x + item.width - dx},${item.y + item.height} ${item.x},${item.y + item.height}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}" />`;
+    } else if (item.kind !== "text") {
+      const rx = item.kind === "pill" ? item.height / 2 : item.kind === "rounded_rect" || item.kind === "frame" ? 12 : 6;
+      shapeEl = `<rect x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" rx="${rx}" fill="${xmlEscape(fill)}" stroke="${xmlEscape(stroke)}" stroke-width="${sw}"${dash} />`;
+    }
+
+    const txtColor = item.style?.textColor || (fill.toLowerCase() === "#1f2024" ? "#F8FAFC" : "#0F172A");
+    const fontSize = item.style?.fontSize ?? 13;
+    const textEl = item.textContent
+      ? `<text x="${item.kind === "frame" ? item.x + 14 : cx}" y="${item.kind === "frame" ? item.y + 22 : cy}" text-anchor="${item.kind === "frame" ? "start" : "middle"}" dominant-baseline="central" font-family="Inter,sans-serif" font-size="${fontSize}" font-weight="${item.style?.bold ? 700 : 500}" fill="${xmlEscape(txtColor)}">${xmlEscape(item.textContent)}</text>`
+      : "";
+
+    elements.push(`<g${rot}>${shapeEl}${textEl}</g>`);
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="${Math.round(minX)} ${Math.round(minY)} ${width} ${height}" width="${width}" height="${height}">
+  <title>${xmlEscape(title || "Whiteboard")}</title>
+  <defs>
+    <marker id="svg-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3.5" orient="auto">
+      <path d="M0,0 L9,3.5 L0,7 Z" fill="#5F55EE" />
+    </marker>
+  </defs>
+  <rect x="${Math.round(minX)}" y="${Math.round(minY)}" width="${width}" height="${height}" fill="${xmlEscape(background)}" />
+  ${elements.join("\n  ")}
+</svg>`;
 }
 
 export type CanvasHistory = {
@@ -550,7 +932,7 @@ export function whiteboardToPdf(title: string, items: WhiteboardItem[]): Uint8Ar
     `Items: ${items.length}`,
     ...items.slice(0, 38).map((item, idx) => {
       const label = item.textContent ? ` - ${item.textContent.replace(/\s+/g, " ").slice(0, 64)}` : "";
-      return `${idx + 1}. [${item.kind}] (${Math.round(item.x)}, ${Math.round(item.y)})${pdfEscape(label)}`;
+      return `${idx + 1}. ${item.kind.replace(/_/g, " ")} (${Math.round(item.x)}, ${Math.round(item.y)})${pdfEscape(label)}`;
     }),
   ];
   const commands = [

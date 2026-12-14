@@ -22,7 +22,7 @@ import type {
   User,
   UserAssociation,
   Workspace,
-} from "@/app/server-actions/types";
+} from "@/types/domain";
 
 type AnyRow = Record<string, unknown>;
 
@@ -376,8 +376,10 @@ export async function inviteToWorkspace(input: {
   email: string;
   role: Role | string;
   workspaceId?: string;
+  scopeType?: "workspace" | "space" | "folder" | "list";
+  scopeId?: string | null;
 }) {
-  const userId = await requireCurrentUserId();
+  await requireCurrentUserId();
   let workspaceId = input.workspaceId;
   if (!workspaceId) {
     const profile = await getOwnProfile();
@@ -386,18 +388,15 @@ export async function inviteToWorkspace(input: {
   if (!workspaceId) throw new Error("No active workspace is selected.");
 
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("invitations")
-    .insert({
-      workspace_id: workspaceId,
-      email: normalizedEmail(input.email),
-      role: roleToDb(input.role),
-      invited_by: userId,
-    })
-    .select("id, workspace_id, email, role, status, expires_at, created_at")
-    .single();
+  const { data, error } = await supabase.rpc("invite_workspace_member", {
+    p_workspace_id: workspaceId,
+    p_email: normalizedEmail(input.email),
+    p_role: roleToDb(input.role),
+    p_scope_type: input.scopeType ?? "workspace",
+    p_scope_id: input.scopeId ?? null,
+  });
   assertOk(error, "Could not create the invitation.");
-  return data as AnyRow;
+  return (data ?? {}) as AnyRow;
 }
 
 export async function acceptInvitation(token: string) {
@@ -1214,6 +1213,38 @@ export async function assignUserToTask(
   if (error && error.code !== "23505") {
     assertOk(error, "Could not assign the user to the task.");
   }
+
+  // Send live in-app notification when assigning another workspace member
+  if (!error && targetUserId && targetUserId !== currentUserId) {
+    void (async () => {
+      try {
+        const { data: taskRow } = await supabase
+          .from("tasks")
+          .select("task_name, list_id, lists!tasks_list_id_fkey(space_id, spaces(workspace_id))")
+          .eq("id", taskId)
+          .maybeSingle();
+        const listsObj = taskRow?.lists as unknown as AnyRow | AnyRow[] | null;
+        const listObj = Array.isArray(listsObj) ? listsObj[0] : listsObj;
+        const spacesObj = listObj?.spaces as unknown as AnyRow | AnyRow[] | null;
+        const spaceObj = Array.isArray(spacesObj) ? spacesObj[0] : spacesObj;
+        const wsId = spaceObj ? String(spaceObj.workspace_id ?? "") : "";
+        if (wsId) {
+          await supabase.rpc("notify_workspace_member", {
+            p_workspace_id: wsId,
+            p_recipient_id: targetUserId,
+            p_kind: "task_assigned",
+            p_title: `Assigned to "${String(taskRow?.task_name ?? "Task")}"`,
+            p_body: "You have been assigned a task in this workspace.",
+            p_href: `/${wsId}/my-tasks`,
+            p_metadata: { task_id: taskId },
+          });
+        }
+      } catch {
+        // Notification is best-effort; assignment already persisted.
+      }
+    })();
+  }
+
   return (data ?? { task_id: taskId, user_id: targetUserId }) as AnyRow;
 }
 
@@ -1231,10 +1262,16 @@ export async function unassignCurrentUserFromTask(userId: string, taskId: string
 }
 
 export async function setTaskAssignees(taskId: string, userIds: string[]) {
-  await requireCurrentUserId();
+  const currentUserId = await requireCurrentUserId();
   if (!taskId) throw new Error("A task is required to update assignees.");
   const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id))));
   const supabase = createClient();
+  const { data: existingRows } = await supabase
+    .from("task_assignees")
+    .select("user_id")
+    .eq("task_id", taskId);
+  const previousIds = new Set((existingRows ?? []).map((r) => String(r.user_id)));
+
   const { error: deleteError } = await supabase
     .from("task_assignees")
     .delete()
@@ -1245,6 +1282,41 @@ export async function setTaskAssignees(taskId: string, userIds: string[]) {
       .from("task_assignees")
       .insert(uniqueIds.map((uid) => ({ task_id: taskId, user_id: uid })));
     assertOk(insertError, "Could not update task assignees.");
+
+    const newlyAdded = uniqueIds.filter((uid) => uid !== currentUserId && !previousIds.has(uid));
+    if (newlyAdded.length > 0) {
+      void (async () => {
+        try {
+          const { data: taskRow } = await supabase
+            .from("tasks")
+            .select("task_name, list_id, lists!tasks_list_id_fkey(space_id, spaces(workspace_id))")
+            .eq("id", taskId)
+            .maybeSingle();
+          const listsObj = taskRow?.lists as unknown as AnyRow | AnyRow[] | null;
+          const listObj = Array.isArray(listsObj) ? listsObj[0] : listsObj;
+          const spacesObj = listObj?.spaces as unknown as AnyRow | AnyRow[] | null;
+          const spaceObj = Array.isArray(spacesObj) ? spacesObj[0] : spacesObj;
+          const wsId = spaceObj ? String(spaceObj.workspace_id ?? "") : "";
+          if (wsId) {
+            await Promise.all(
+              newlyAdded.map((recipientId) =>
+                supabase.rpc("notify_workspace_member", {
+                  p_workspace_id: wsId,
+                  p_recipient_id: recipientId,
+                  p_kind: "task_assigned",
+                  p_title: `Assigned to "${String(taskRow?.task_name ?? "Task")}"`,
+                  p_body: "You have been assigned a task in this workspace.",
+                  p_href: `/${wsId}/my-tasks`,
+                  p_metadata: { task_id: taskId },
+                })
+              )
+            );
+          }
+        } catch {
+          // Best-effort notification.
+        }
+      })();
+    }
   }
 }
 

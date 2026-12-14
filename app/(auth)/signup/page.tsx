@@ -1,14 +1,14 @@
 "use client";
 
 import { Mail, Lock, AlertTriangle, Eye, EyeOff, User } from "lucide-react";
-import { Input } from "@/components/Input";
+import { Input } from "@/components/ui/Input";
 import { SubmitHandler, useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
-import AuthLayout from "../_components/AuthLayout";
-import AuthForm from "../_components/AuthForm";
-import { useSignUpHandler } from "./_hooks/useSignUpHandler";
-import { signupSchema } from "../schemas/signupSchema";
-import { RedirectTo } from "../types/types";
+import AuthLayout from "@/features/auth/components/AuthLayout";
+import AuthForm from "@/features/auth/components/AuthForm";
+import { useSignUpHandler } from "@/features/auth/hooks/useSignUpHandler";
+import { signupSchema } from "@/features/auth/schemas/signupSchema";
+import { RedirectTo } from "@/types/auth";
 import { useEffect, useState } from "react";
 
 export type SignupInputs = {

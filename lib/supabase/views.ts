@@ -1,6 +1,6 @@
-import { TaskPriority, TaskStatus } from "@/app/(dashboard)/[id]/home/types";
+import { TaskPriority, TaskStatus } from "@/types/home";
 import type { GanttDependencyType } from "@/lib/views/ganttMath";
-import { Task } from "@/app/server-actions/types";
+import { Task } from "@/types/domain";
 import { createClient } from "@/lib/supabase/client";
 import { requireCurrentUserId } from "@/lib/supabase/auth";
 import { updateTaskExtendedFields } from "@/lib/supabase/taskLifecycle";

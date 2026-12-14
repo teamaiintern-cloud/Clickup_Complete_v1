@@ -81,7 +81,7 @@ describe("doc blocks", () => {
   });
 
   it("print rules show the doc and leave the app shell hidden", () => {
-    const css = fs.readFileSync("app/globals.css", "utf8");
+    const css = fs.readFileSync("styles/globals.css", "utf8");
     const start = css.indexOf("@media print");
     expect(start).toBeGreaterThan(-1);
     const print = css.slice(start);

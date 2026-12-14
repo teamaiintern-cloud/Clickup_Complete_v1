@@ -1,4 +1,4 @@
-import { getUserAssociation } from "@/app/server-actions/user2workspace/getUserAssociation";
+import { getUserAssociation } from "@/lib/actions/user2workspace/getUserAssociation";
 import { useQuery } from "@tanstack/react-query";
 import useCurrentAuthUser from "./useCurrentAuthUser";
 

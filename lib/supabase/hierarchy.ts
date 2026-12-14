@@ -19,7 +19,7 @@ import type {
   SidebarSectionItem,
   Space,
   Task,
-} from "@/app/server-actions/types";
+} from "@/types/domain";
 
 type AnyRow = Record<string, unknown>;
 

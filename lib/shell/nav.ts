@@ -13,7 +13,6 @@ export const PINNABLE_RAIL_FEATURES = [
   "clips",
   "goals",
   "timesheets",
-  "pulse",
   "sprints",
   "automations",
   "templates",
@@ -34,7 +33,7 @@ export const RAIL_TOP_DEFAULT = [
 ] as const;
 
 export const RAIL_TOP = [...PINNABLE_RAIL_FEATURES, "more"] as const;
-export const RAIL_BOTTOM = ["labs", "install", "invite", "upgrade"] as const;
+export const RAIL_BOTTOM = ["install", "invite", "upgrade"] as const;
 
 export const HOME_LINKS = [
   "new",
@@ -223,7 +222,6 @@ export const RAIL_LABEL: Record<RailId, string> = {
   clips: "Clips",
   goals: "Goals",
   timesheets: "Timesheets",
-  pulse: "Pulse",
   sprints: "Sprints",
   automations: "Automations",
   templates: "Templates",
@@ -231,7 +229,6 @@ export const RAIL_LABEL: Record<RailId, string> = {
   apps: "App Center",
   trash: "Trash",
   more: "More",
-  labs: "Labs",
   install: "Install",
   invite: "Invite",
   upgrade: "Upgrade",
@@ -252,7 +249,6 @@ export const RAIL_SHORT_LABEL: Record<RailId, string> = {
   clips: "Clips",
   goals: "Goals",
   timesheets: "Time",
-  pulse: "Pulse",
   sprints: "Sprints",
   automations: "Auto",
   templates: "Tmpl",
@@ -260,7 +256,6 @@ export const RAIL_SHORT_LABEL: Record<RailId, string> = {
   apps: "Apps",
   trash: "Trash",
   more: "More",
-  labs: "Labs",
   install: "Apps",
   invite: "Invite",
   upgrade: "Upgrade",
@@ -298,7 +293,6 @@ export function railHref(id: RailId, workspaceId: string): string | null {
     case "clips": return `${base}/clips`;
     case "goals": return `${base}/goals`;
     case "timesheets": return `${base}/timesheets`;
-    case "pulse": return `${base}/pulse`;
     case "sprints": return `${base}/sprints`;
     case "automations": return `${base}/automations`;
     case "templates": return `${base}/templates`;
@@ -306,7 +300,6 @@ export function railHref(id: RailId, workspaceId: string): string | null {
     case "apps": return `${base}/apps`;
     case "trash": return `${base}/trash`;
     case "more": return `${base}/more`;
-    case "labs": return `${base}/labs`;
     case "install": return `${base}/apps`;
     case "upgrade": return `${base}/upgrade`;
     default: return null;
@@ -324,7 +317,6 @@ export function activeRailIdForPathname(pathname: string, workspaceId: string): 
     "clips",
     "goals",
     "timesheets",
-    "pulse",
     "sprints",
     "automations",
     "templates",

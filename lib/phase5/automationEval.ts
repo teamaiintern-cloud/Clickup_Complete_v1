@@ -5,6 +5,10 @@ export type TaskEvalSubject = {
   status?: string;
   priority?: string;
   list_id?: string;
+  assignee?: string;
+  tag?: string;
+  due_date?: string;
+  time_estimate_minutes?: number | string;
 };
 
 export function evaluateAutomationConditionsClient(
@@ -16,10 +20,16 @@ export function evaluateAutomationConditionsClient(
   const isOr = conditions.combinator === "OR";
 
   const checkRule = (rule: AutomationConditionsV2["rules"][number]): boolean => {
-    const actual = String(task[rule.field] ?? "").toLowerCase();
+    const raw = (task as Record<string, unknown>)[rule.field];
+    const actual = String(raw ?? "").toLowerCase();
     const expected = String(rule.value ?? "").toLowerCase();
+    if (rule.operator === "is_set") return actual.trim().length > 0;
+    if (rule.operator === "is_empty") return actual.trim().length === 0;
     if (rule.operator === "neq") return actual !== expected;
     if (rule.operator === "contains") return actual.includes(expected);
+    if (rule.operator === "not_contains") return !actual.includes(expected);
+    if (rule.operator === "gt") return Number(raw ?? 0) > Number(rule.value ?? 0);
+    if (rule.operator === "lt") return Number(raw ?? 0) < Number(rule.value ?? 0);
     return actual === expected;
   };
 

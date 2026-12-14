@@ -1,6 +1,6 @@
-import { User, Workspace } from "@/app/server-actions/types";
-import { getUsersForWorkspace } from "@/app/server-actions/workspace/getUsersForWorkspace";
-import { getWorkspacesForUser } from "@/app/server-actions/workspace/getWorkspacesForUser";
+import { User, Workspace } from "@/types/domain";
+import { getUsersForWorkspace } from "@/lib/actions/workspace/getUsersForWorkspace";
+import { getWorkspacesForUser } from "@/lib/actions/workspace/getWorkspacesForUser";
 import { useQuery } from "@tanstack/react-query";
 
 export interface WorkspaceWithMembers extends Workspace {

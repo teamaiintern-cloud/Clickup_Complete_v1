@@ -1,5 +1,26 @@
 import { createClient } from "./client";
 import { requireCurrentUserId } from "./auth";
+import {
+  interpolateAutomationTemplate,
+  resolveRelativeDueDate,
+  type AutomationActionV2,
+  type AutomationConditionField,
+  type AutomationConditionOperator,
+  type AutomationConditionRule,
+  type AutomationConditionsV2,
+  type AutomationScopeType,
+  type AutomationTriggerKind,
+} from "@/lib/automations/engine";
+
+export type {
+  AutomationActionV2,
+  AutomationConditionField,
+  AutomationConditionOperator,
+  AutomationConditionRule,
+  AutomationConditionsV2,
+  AutomationScopeType,
+  AutomationTriggerKind,
+};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -660,31 +681,14 @@ export async function deleteDashboard(dashboardId: string): Promise<void> {
 // ---------------------------------------------------------------
 // Automations v2
 // ---------------------------------------------------------------
-export type AutomationConditionRule = {
-  field: "status" | "priority" | "list_id" | "task_name";
-  operator: "eq" | "neq" | "contains";
-  value: string;
-};
-
-export type AutomationConditionsV2 = {
-  combinator: "AND" | "OR";
-  rules: AutomationConditionRule[];
-};
-
-export type AutomationActionV2 =
-  | { type: "assign"; user_id: string }
-  | { type: "set_status"; status: string }
-  | { type: "set_priority"; priority: string }
-  | { type: "comment"; body: string }
-  | { type: "add_tag"; tag: string }
-  | { type: "inbox"; user_id: string; title: string };
-
 export type AutomationV2 = {
   id: string;
   workspaceId: string;
   name: string;
   enabled: boolean;
-  triggerKind: "task_created" | "status_changed" | "priority_changed" | "assignee_changed";
+  triggerKind: AutomationTriggerKind;
+  scopeType: AutomationScopeType;
+  scopeId: string | null;
   conditions: AutomationConditionsV2;
   actions: AutomationActionV2[];
   createdAt: string;
@@ -697,6 +701,8 @@ export type AutomationRunV2 = {
   status: string;
   detail: string;
   actionsExecuted: string[];
+  beforeState: Record<string, unknown>;
+  afterState: Record<string, unknown>;
   createdAt: string;
 };
 
@@ -714,24 +720,33 @@ export type AutomationTemplateV2 = {
 function normalizeConditions(raw: unknown): AutomationConditionsV2 {
   if (!raw || typeof raw !== "object") return { combinator: "AND", rules: [] };
   const obj = raw as Record<string, unknown>;
+  const triggerFrom = typeof obj.triggerFrom === "string" && obj.triggerFrom ? obj.triggerFrom : undefined;
+  const triggerTo = typeof obj.triggerTo === "string" && obj.triggerTo ? obj.triggerTo : undefined;
   if (Array.isArray(obj.rules)) {
     return {
       combinator: obj.combinator === "OR" ? "OR" : "AND",
       rules: obj.rules as AutomationConditionRule[],
+      ...(triggerFrom ? { triggerFrom } : {}),
+      ...(triggerTo ? { triggerTo } : {}),
     };
   }
   const rules: AutomationConditionRule[] = [];
   if (typeof obj.status === "string" && obj.status) rules.push({ field: "status", operator: "eq", value: obj.status });
   if (typeof obj.priority === "string" && obj.priority) rules.push({ field: "priority", operator: "eq", value: obj.priority });
   if (typeof obj.list_id === "string" && obj.list_id) rules.push({ field: "list_id", operator: "eq", value: obj.list_id });
-  return { combinator: "AND", rules };
+  return {
+    combinator: "AND",
+    rules,
+    ...(triggerFrom ? { triggerFrom } : {}),
+    ...(triggerTo ? { triggerTo } : {}),
+  };
 }
 
 export async function listAutomationsV2(workspaceId: string): Promise<AutomationV2[]> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("automations")
-    .select("id, workspace_id, name, enabled, trigger_kind, conditions, actions, created_at")
+    .select("id, workspace_id, name, enabled, trigger_kind, scope_type, scope_id, conditions, actions, created_at")
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
@@ -741,6 +756,8 @@ export async function listAutomationsV2(workspaceId: string): Promise<Automation
     name: String(a.name ?? ""),
     enabled: Boolean(a.enabled),
     triggerKind: a.trigger_kind as AutomationV2["triggerKind"],
+    scopeType: (a.scope_type as AutomationScopeType) || "workspace",
+    scopeId: a.scope_id ? String(a.scope_id) : null,
     conditions: normalizeConditions(a.conditions),
     actions: Array.isArray(a.actions) ? (a.actions as AutomationActionV2[]) : [],
     createdAt: String(a.created_at ?? ""),
@@ -753,6 +770,8 @@ export async function saveAutomationV2(input: {
   name: string;
   enabled?: boolean;
   triggerKind: AutomationV2["triggerKind"];
+  scopeType?: AutomationScopeType;
+  scopeId?: string | null;
   conditions: AutomationConditionsV2;
   actions: AutomationActionV2[];
 }): Promise<string> {
@@ -760,6 +779,8 @@ export async function saveAutomationV2(input: {
   const userId = await requireCurrentUserId();
   const cleanedName = cleanText(input.name, 160);
   if (!cleanedName) throw new Error("Automation name is required.");
+  const scopeType = input.scopeType ?? "workspace";
+  const scopeId = scopeType === "workspace" ? null : cleanUuid(input.scopeId ?? "");
   if (input.id) {
     const { error } = await supabase
       .from("automations")
@@ -767,6 +788,8 @@ export async function saveAutomationV2(input: {
         name: cleanedName,
         enabled: input.enabled ?? true,
         trigger_kind: input.triggerKind,
+        scope_type: scopeType,
+        scope_id: scopeId,
         conditions: input.conditions,
         actions: input.actions,
       })
@@ -782,6 +805,8 @@ export async function saveAutomationV2(input: {
       name: cleanedName,
       enabled: input.enabled ?? true,
       trigger_kind: input.triggerKind,
+      scope_type: scopeType,
+      scope_id: scopeId,
       conditions: input.conditions,
       actions: input.actions,
     })
@@ -789,6 +814,189 @@ export async function saveAutomationV2(input: {
     .single();
   if (error || !data) throw new Error(error?.message || "Could not create automation.");
   return String(data.id);
+}
+
+export async function testRunAutomationV2(input: {
+  automation: AutomationV2;
+  taskId: string;
+  taskName: string;
+  workspaceId: string;
+}): Promise<{ executed: string[] }> {
+  const supabase = createClient();
+  const userId = await requireCurrentUserId();
+  const executed: string[] = [];
+
+  const { data: beforeRow } = await supabase
+    .from("tasks")
+    .select("task_name, status, priority, due_date, time_estimate_minutes")
+    .eq("id", input.taskId)
+    .maybeSingle();
+
+  const beforeState: Record<string, unknown> = {
+    status: String(beforeRow?.status ?? "todo"),
+    priority: String(beforeRow?.priority || "none"),
+    due_date: beforeRow?.due_date ? String(beforeRow.due_date).slice(0, 10) : "",
+    time_estimate_minutes: Number(beforeRow?.time_estimate_minutes ?? 0),
+  };
+
+  for (const act of input.automation.actions) {
+    if (act.type === "set_status" && act.status) {
+      const { error } = await supabase
+        .from("tasks")
+        .update({ status: act.status })
+        .eq("id", input.taskId);
+      if (error) throw new Error(error.message);
+      executed.push(`set_status:${act.status}`);
+    } else if (act.type === "set_priority" && act.priority) {
+      const { error } = await supabase
+        .from("tasks")
+        .update({ priority: act.priority })
+        .eq("id", input.taskId);
+      if (error) throw new Error(error.message);
+      executed.push(`set_priority:${act.priority}`);
+    } else if (act.type === "set_due_date" && act.due_date) {
+      const iso = resolveRelativeDueDate(act.due_date);
+      if (iso) {
+        const { error } = await supabase
+          .from("tasks")
+          .update({ due_date: iso })
+          .eq("id", input.taskId);
+        if (error) throw new Error(error.message);
+        executed.push(`set_due_date:${iso.slice(0, 10)}`);
+      }
+    } else if (act.type === "set_estimate" && Number.isFinite(act.minutes)) {
+      const mins = Math.max(0, Math.round(act.minutes));
+      const { error } = await supabase
+        .from("tasks")
+        .update({ time_estimate_minutes: mins })
+        .eq("id", input.taskId);
+      if (error) throw new Error(error.message);
+      executed.push(`set_estimate:${mins}`);
+    } else if (act.type === "move_list" && act.list_id) {
+      const { error } = await supabase
+        .from("tasks")
+        .update({ list_id: act.list_id })
+        .eq("id", input.taskId);
+      if (error) throw new Error(error.message);
+      executed.push("move_list");
+    } else if (act.type === "create_subtask" && act.name.trim()) {
+      const subName = act.name.trim().slice(0, 160);
+      const { error } = await supabase.from("subtasks").insert({
+        task_id: input.taskId,
+        name: subName,
+        status: "todo",
+        priority: "",
+        position: 0,
+      });
+      if (error) throw new Error(error.message);
+      executed.push(`create_subtask:${subName}`);
+    } else if (act.type === "comment" && act.body.trim()) {
+      const rendered = interpolateAutomationTemplate(act.body, {
+        taskName: String(beforeRow?.task_name ?? input.taskName),
+        status: String(beforeRow?.status ?? "todo"),
+        priority: String(beforeRow?.priority ?? ""),
+        dueDate: beforeRow?.due_date ? String(beforeRow.due_date) : null,
+        timeEstimateMinutes:
+          typeof beforeRow?.time_estimate_minutes === "number"
+            ? beforeRow.time_estimate_minutes
+            : null,
+      });
+      const { error } = await supabase.from("comments").insert({
+        workspace_id: input.workspaceId,
+        task_id: input.taskId,
+        author_id: userId,
+        body_text: rendered,
+        body_html: `<p>${rendered.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`,
+      });
+      if (error) throw new Error(error.message);
+      executed.push("comment");
+    } else if (act.type === "assign" && act.user_id) {
+      const { error } = await supabase
+        .from("task_assignees")
+        .upsert(
+          { task_id: input.taskId, user_id: act.user_id },
+          { onConflict: "task_id,user_id", ignoreDuplicates: true }
+        );
+      if (error) throw new Error(error.message);
+      executed.push("assign");
+    } else if (act.type === "add_tag" && act.tag.trim()) {
+      const tagName = act.tag.trim().slice(0, 40);
+      const { data: existingTag } = await supabase
+        .from("tags")
+        .select("id")
+        .eq("workspace_id", input.workspaceId)
+        .ilike("name", tagName)
+        .maybeSingle();
+      let tagId = existingTag?.id ? String(existingTag.id) : "";
+      if (!tagId) {
+        const { data: createdTag } = await supabase
+          .from("tags")
+          .insert({ workspace_id: input.workspaceId, name: tagName, color: "#7b68ee" })
+          .select("id")
+          .single();
+        tagId = createdTag?.id ? String(createdTag.id) : "";
+      }
+      if (tagId) {
+        await supabase
+          .from("task_tags")
+          .upsert({ task_id: input.taskId, tag_id: tagId }, { onConflict: "task_id,tag_id", ignoreDuplicates: true });
+      }
+      executed.push(`add_tag:${tagName}`);
+    } else if (act.type === "remove_tag" && act.tag.trim()) {
+      const tagName = act.tag.trim().slice(0, 40);
+      const { data: existingTag } = await supabase
+        .from("tags")
+        .select("id")
+        .eq("workspace_id", input.workspaceId)
+        .ilike("name", tagName)
+        .maybeSingle();
+      if (existingTag?.id) {
+        await supabase
+          .from("task_tags")
+          .delete()
+          .eq("task_id", input.taskId)
+          .eq("tag_id", existingTag.id);
+      }
+      executed.push(`remove_tag:${tagName}`);
+    } else if (act.type === "inbox" && act.user_id) {
+      await supabase.from("inbox_items").insert({
+        workspace_id: input.workspaceId,
+        user_id: act.user_id,
+        kind: "automation",
+        title: act.title?.trim() || `Automation: ${input.automation.name}`,
+        body: `Executed on task "${input.taskName}"`,
+        task_id: input.taskId,
+      });
+      executed.push("inbox");
+    }
+  }
+
+  const { data: afterRow } = await supabase
+    .from("tasks")
+    .select("status, priority, due_date, time_estimate_minutes")
+    .eq("id", input.taskId)
+    .maybeSingle();
+
+  const afterState: Record<string, unknown> = {
+    status: String(afterRow?.status ?? beforeState.status),
+    priority: String(afterRow?.priority || "none"),
+    due_date: afterRow?.due_date ? String(afterRow.due_date).slice(0, 10) : "",
+    time_estimate_minutes: Number(afterRow?.time_estimate_minutes ?? 0),
+  };
+
+  // Record execution in automation_runs audit log
+  const { error: runErr } = await supabase.from("automation_runs").insert({
+    automation_id: input.automation.id,
+    task_id: input.taskId,
+    status: "succeeded",
+    detail: `Manual test run on "${input.taskName}"`,
+    actions_executed: executed,
+    before_state: beforeState,
+    after_state: afterState,
+  });
+  if (runErr) throw new Error(runErr.message);
+
+  return { executed };
 }
 
 export async function deleteAutomationV2(automationId: string): Promise<void> {
@@ -802,10 +1010,10 @@ export async function listAutomationRunsV2(automationIds: string[]): Promise<Aut
   const supabase = createClient();
   const { data, error } = await supabase
     .from("automation_runs")
-    .select("id, automation_id, task_id, status, detail, actions_executed, created_at")
+    .select("id, automation_id, task_id, status, detail, actions_executed, before_state, after_state, created_at")
     .in("automation_id", automationIds)
     .order("created_at", { ascending: false })
-    .limit(50);
+    .limit(60);
   if (error) throw new Error(error.message);
   return (data ?? []).map((r) => ({
     id: String(r.id),
@@ -814,6 +1022,14 @@ export async function listAutomationRunsV2(automationIds: string[]): Promise<Aut
     status: String(r.status ?? "succeeded"),
     detail: String(r.detail ?? ""),
     actionsExecuted: Array.isArray(r.actions_executed) ? (r.actions_executed as string[]) : [],
+    beforeState:
+      r.before_state && typeof r.before_state === "object"
+        ? (r.before_state as Record<string, unknown>)
+        : {},
+    afterState:
+      r.after_state && typeof r.after_state === "object"
+        ? (r.after_state as Record<string, unknown>)
+        : {},
     createdAt: String(r.created_at ?? ""),
   }));
 }

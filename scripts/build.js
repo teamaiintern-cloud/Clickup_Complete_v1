@@ -9,12 +9,20 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const NEXT_BIN = path.join(ROOT, 'node_modules', 'next', 'dist', 'bin', 'next');
 
+const MAX_OLD_SPACE_MB =
+  process.env.BUILD_MAX_OLD_SPACE_MB ||
+  (process.env.NETLIFY === 'true' || process.env.CI === 'true' ? '3072' : '1024');
+
 function run(label, args, env) {
-  const result = spawnSync(process.execPath, ['--max-old-space-size=1024', NEXT_BIN, ...args], {
-    cwd: ROOT,
-    env: { ...process.env, ...env },
-    stdio: 'inherit',
-  });
+  const result = spawnSync(
+    process.execPath,
+    [`--max-old-space-size=${MAX_OLD_SPACE_MB}`, NEXT_BIN, ...args],
+    {
+      cwd: ROOT,
+      env: { ...process.env, ...env },
+      stdio: 'inherit',
+    }
+  );
 
   if (result.error) {
     console.error(`${label} could not start: ${result.error.message}`);

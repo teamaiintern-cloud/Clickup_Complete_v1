@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { Task } from "@/app/server-actions/types";
-import { createTask } from "@/app/server-actions/task/createTask";
+import { Task } from "@/types/domain";
+import { createTask } from "@/lib/actions/task/createTask";
 
 export const useCreateTask = () => {
   const queryClient = useQueryClient();

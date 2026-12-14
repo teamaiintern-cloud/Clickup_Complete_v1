@@ -1,4 +1,4 @@
-import { getUserById } from "@/app/server-actions/user/getUserById";
+import { getUserById } from "@/lib/actions/user/getUserById";
 import { useQuery } from "@tanstack/react-query";
 
 export const useUsersGetUserById = (userId: string) => {

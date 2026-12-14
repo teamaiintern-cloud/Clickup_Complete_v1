@@ -1,6 +1,6 @@
-import { getTasks } from "@/app/server-actions/task/getTasks";
-import { Task } from "@/app/server-actions/types";
-import { getUserAssociations } from "@/app/server-actions/user/getUserAssociations";
+import { getTasks } from "@/lib/actions/task/getTasks";
+import { Task } from "@/types/domain";
+import { getUserAssociations } from "@/lib/actions/user/getUserAssociations";
 
 import { useQuery } from "@tanstack/react-query";
 

@@ -21,7 +21,7 @@ import {
   statusGroupToDbStatus,
 } from "@/lib/supabase/mappers";
 import { computeTimeEstimateRollup } from "@/lib/supabase/taskLifecycle";
-import { TaskPriority, TaskStatus } from "@/app/(dashboard)/[id]/home/types";
+import { TaskPriority, TaskStatus } from "@/types/home";
 
 describe("dateHelpers", () => {
   it("formats minutes into compact human-readable durations", () => {

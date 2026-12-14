@@ -1,6 +1,6 @@
 import Link from "next/link";
-import AuthLayout from "@/app/(auth)/_components/AuthLayout";
-import { RedirectTo } from "@/app/(auth)/types/types";
+import AuthLayout from "@/features/auth/components/AuthLayout";
+import { RedirectTo } from "@/types/auth";
 
 export default async function AuthErrorPage({
   searchParams,

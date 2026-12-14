@@ -18,9 +18,9 @@ import type {
   User,
   UserAssociation,
   Workspace,
-} from "@/app/server-actions/types";
-import { Role } from "@/app/server-actions/types";
-import { TaskPriority, TaskStatus } from "@/app/(dashboard)/[id]/home/types";
+} from "@/types/domain";
+import { Role } from "@/types/domain";
+import { TaskPriority, TaskStatus } from "@/types/home";
 import { toDateOrNull, toTimestamp } from "@/lib/timestamp";
 
 type Row = Record<string, unknown>;
@@ -48,6 +48,8 @@ function asDateString(value: unknown): string {
 
 function toRole(value: unknown): Role {
   switch (String(value).toUpperCase()) {
+    case "OWNER":
+      return Role.owner;
     case "ADMIN":
       return Role.admin;
     case "GUEST":
@@ -57,10 +59,11 @@ function toRole(value: unknown): Role {
   }
 }
 
-export function roleToDb(role: Role | string): "ADMIN" | "MEMBER" | "GUEST" {
+export function roleToDb(role: Role | string): "OWNER" | "ADMIN" | "MEMBER" | "GUEST" {
   const normalized = String(role).toUpperCase();
-  if (normalized === "ADMIN" || normalized === "Admin") return "ADMIN";
-  if (normalized === "GUEST" || normalized === "Guest") return "GUEST";
+  if (normalized === "OWNER") return "OWNER";
+  if (normalized === "ADMIN") return "ADMIN";
+  if (normalized === "GUEST") return "GUEST";
   return "MEMBER";
 }
 

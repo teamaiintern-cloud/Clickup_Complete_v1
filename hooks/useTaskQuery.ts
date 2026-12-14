@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getTasks } from "@/app/server-actions/task/getTasks";
+import { getTasks } from "@/lib/actions/task/getTasks";
 
 export const useTasksQuery = (
   workspaceId: string,
